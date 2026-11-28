@@ -9,7 +9,6 @@ namespace A5Soft.CARMA.Domain.Files
     [Serializable]
     public class FileContent : IDisposable
     {
-
         public FileContent(Stream content, string contentType, string fileName)
         {
             Content = content ?? throw new ArgumentNullException(nameof(content));
@@ -39,6 +38,5 @@ namespace A5Soft.CARMA.Domain.Files
         {
             Content.Dispose();
         }
-
     }
 }

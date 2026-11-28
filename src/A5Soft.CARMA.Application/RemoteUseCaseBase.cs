@@ -1,8 +1,6 @@
-﻿using A5Soft.CARMA.Application.Authorization.Authorizers;
-using A5Soft.CARMA.Application.Authorization.Identity;
+﻿using A5Soft.CARMA.Application.Authorization.Identity;
 using A5Soft.CARMA.Application.DataPortal;
 using A5Soft.CARMA.Application.Retry;
-using A5Soft.CARMA.Domain;
 using System;
 using System.Collections.Concurrent;
 using System.Linq;

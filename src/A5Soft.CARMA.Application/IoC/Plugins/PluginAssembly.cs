@@ -3,6 +3,7 @@ using A5Soft.CARMA.Domain.IoC;
 using System;
 using System.IO;
 using System.Reflection;
+using System.Xml.Linq;
 
 namespace A5Soft.CARMA.Application.IoC.Plugins
 {
@@ -25,9 +26,11 @@ namespace A5Soft.CARMA.Application.IoC.Plugins
             Assembly = assembly ?? throw new ArgumentNullException(nameof(assembly));
             if (string.IsNullOrWhiteSpace(folder)) throw new ArgumentNullException(nameof(folder));
             Folder = Path.GetFullPath(folder);
-            Id = assembly.GetCustomAttribute<PluginIdAttribute>()?.Id?.Trim() ?? throw new InvalidOperationException(
-                $"Plugin {Folder} has no PluginId attribute: add [assembly: PluginId(\"...\")], e.g. from the " +
+            var pluginId = assembly.GetCustomAttribute<PluginIdAttribute>() ?? throw new InvalidOperationException(
+                $"Plugin {Folder} has no PluginId attribute: add [assembly: PluginId(\"id\", \"name\")], e.g. from the " +
                 "plugin projects' Directory.Build.props.");
+            Id = pluginId.Id;
+            Name = pluginId.Name;
             UiAssembly = uiAssembly;
         }
 
@@ -49,6 +52,9 @@ namespace A5Soft.CARMA.Application.IoC.Plugins
         /// identities and the plugin fingerprint.
         /// </summary>
         public string Id { get; }
+
+        /// <summary>Gets the plugin's name for display in the GUI (<see cref="PluginIdAttribute.Name"/>).</summary>
+        public string Name { get; }
 
         /// <summary>
         /// Gets the plugin's part of the main menu; null if it adds nothing to the menu. Set when the plugin is accepted,

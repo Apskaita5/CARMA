@@ -21,7 +21,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
     /// starts quickly and holds descriptors only for the use cases it actually serves. A use case that cannot be
     /// described fails on each of its calls, with the reason.</para>
     /// <para>Nothing here validates the serialization conventions in depth: that is
-    /// <see cref="DataPortalConventions"/>, run in unit tests and on plugins.</para>
+    /// <see cref="UnitTests.CarmaConventions"/>, run in unit tests and on plugins.</para>
     /// </remarks>
     public sealed class RemoteUseCaseRegistry
     {

@@ -19,7 +19,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
     /// arguments travel by name and are resolved through <see cref="RemoteUseCaseRegistry.TrustedWireTypes"/> only.</para>
     /// <para>Built lazily by <see cref="RemoteUseCaseRegistry"/>, on the first call to the use case. Only the
     /// structure is checked here; the serialization conventions are checked by
-    /// <see cref="DataPortalConventions"/>.</para>
+    /// <see cref="UnitTests.CarmaConventions"/>.</para>
     /// </remarks>
     public sealed class RemoteUseCaseDescriptor
     {
@@ -106,6 +106,14 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
         /// <summary>Gets a value indicating whether the remote method takes a CancellationToken as its last parameter:
         /// it does not change state, so a call may be cancelled. The token is not a wire parameter.</summary>
         public bool AcceptsCancellation { get; }
+
+        /// <summary>
+        /// Gets the compiled invoker of the remote method (shared with every other dynamic caller of the use case).
+        /// </summary>
+        /// <exception cref="InvalidOperationException">the method is a generic definition: close it first</exception>
+        public UseCaseMethod Invoker => IsGenericDefinition
+            ? throw new InvalidOperationException($"Remote method {Name}.{Method.Name} is generic: close it first.")
+            : UseCaseMethod.For(Method);
 
 
         /// <summary>
@@ -234,12 +242,5 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
                 throw new NotSupportedException($"Use case {name} cannot be invoked remotely: {ex.Message}.", ex);
             }
         }
-
-
-        /// <summary>
-        /// Gets a result of a completed task returned by the remote method.
-        /// </summary>
-        internal object GetResult(Task completedTask)
-            => _taskResult?.GetValue(completedTask);
     }
 }

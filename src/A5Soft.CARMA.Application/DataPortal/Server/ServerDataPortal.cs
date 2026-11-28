@@ -13,8 +13,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Runtime.Serialization;
 using System.Text;
 using System.Threading;
@@ -413,31 +411,9 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
         private static async Task<object> InvokeAsync(RemoteUseCaseDescriptor descriptor,
             object useCase, object[] args, CancellationToken cancellationToken)
         {
-            // a method that does not change state is cancelled with the request
-            if (descriptor.AcceptsCancellation)
-            {
-                Array.Resize(ref args, args.Length + 1);
-                args[args.Length - 1] = cancellationToken;
-            }
-
-            Task task;
-            try
-            {
-                task = (Task)descriptor.Method.Invoke(useCase, args);
-            }
-            catch (TargetInvocationException ex) when (null != ex.InnerException)
-            {
-                // the use case has thrown before its first await
-                ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
-                throw;
-            }
-
-            if (null == task) throw new InvalidOperationException(
-                $"Remote method {descriptor.Name}.{descriptor.Method.Name} has returned a null task.");
-
-            await task.ConfigureAwait(false);
-
-            return descriptor.GetResult(task);
+            // a method that does not change state is cancelled with the request (the invoker passes the token if the
+            // method takes one); a compiled invoker: the use case's exceptions arrive as thrown, not wrapped
+            return await descriptor.Invoker.InvokeAsync(useCase, args, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -545,7 +521,8 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
                     if (business is NotAuthorizedException) Logger?.LogSecurityIssue(exception);
                     else Logger?.LogDebug($"Remote call failed ({business.GetType().Name}).", exception);
                 }
-                return new RemoteError { Kind = RemoteErrorKind.Business, Message = business.Message ?? string.Empty };
+                return Transient(new RemoteError { Kind = RemoteErrorKind.Business, Message = business.Message ?? string.Empty },
+                    exception.ToTransientException());
             }
 
             // 3: the pipeline's own, e.g. the session store; a use case's has been wrapped already
@@ -556,7 +533,8 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
                 try
                 {
                     var wrapped = _exceptions.ServiceUnavailable(transient, exception);
-                    if (null != wrapped) return new RemoteError { Kind = RemoteErrorKind.Business, Message = wrapped.Message };
+                    if (null != wrapped) return Transient(
+                        new RemoteError { Kind = RemoteErrorKind.Business, Message = wrapped.Message }, transient);
                 }
                 catch (Exception ex)
                 {
@@ -569,6 +547,18 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
             if (logged && null != exception.GetCorrelationId()) fault.CorrelationId = exception.GetCorrelationId();
             else LogWithCorrelationId(fault, exception);
             return fault;
+        }
+
+        /// <summary>Marks a business failure as transient when it holds a transient exception, so that the client
+        /// re-creates it.</summary>
+        private static RemoteError Transient(RemoteError error, TransientException transient)
+        {
+            if (null == transient) return error;
+
+            error.IsTransient = true;
+            error.ServiceName = transient.ServiceName;
+            error.RetryAfter = transient.RetryAfter;
+            return error;
         }
 
         private void LogWithCorrelationId(RemoteError error, Exception exception)

@@ -61,9 +61,22 @@ namespace A5Soft.CARMA.Application.Navigation.Forms
         internal static FormRegistry Create(IEnumerable<Type> appFormTypes,
             IEnumerable<(PluginAssembly Plugin, IEnumerable<Type> FormTypes)> pluginForms)
         {
+            var (registry, violations) = Build(appFormTypes, pluginForms);
+            if (violations.Count > 0) throw new InvalidOperationException(
+                ConventionViolation.Format("The forms cannot be registered", violations));
+            return registry;
+        }
+
+        /// <summary>
+        /// Builds the registry from the scanned form types, collecting the violations.
+        /// </summary>
+        /// <returns>the registry (meaningful only without violations) and the violations</returns>
+        internal static (FormRegistry Registry, List<ConventionViolation> Violations) Build(IEnumerable<Type> appFormTypes,
+            IEnumerable<(PluginAssembly Plugin, IEnumerable<Type> FormTypes)> pluginForms)
+        {
             var violations = new List<ConventionViolation>();
             var registrations = new List<FormRegistration>();
-            var plugins = pluginForms.ToList();
+            var plugins = (pluginForms ?? Enumerable.Empty<(PluginAssembly, IEnumerable<Type>)>()).ToList();
             var pluginAssemblies = new HashSet<Assembly>(plugins.Select(p => p.Plugin.Assembly));
 
             void Add(Type formType, PluginAssembly plugin)
@@ -97,19 +110,16 @@ namespace A5Soft.CARMA.Application.Navigation.Forms
                 }
             }
 
-            foreach (var type in appFormTypes.Distinct()) Add(type, null);
+            foreach (var type in (appFormTypes ?? Enumerable.Empty<Type>()).Distinct()) Add(type, null);
             foreach (var (plugin, types) in plugins)
                 foreach (var type in types.Distinct()) Add(type, plugin);
-
-            if (violations.Count > 0) throw new InvalidOperationException(
-                ConventionViolation.Format("The forms cannot be registered", violations));
 
             var pluginUiAssemblies = plugins.OrderBy(p => p.Plugin.Id, StringComparer.OrdinalIgnoreCase)
                 .SelectMany(p => new[] { p.Plugin.Assembly, p.Plugin.UiAssembly }
                     .Where(a => null != a && (a == p.Plugin.UiAssembly || registrations.Any(r => r.FormType.Assembly == a))))
                 .Distinct().ToList();
 
-            return new FormRegistry(registrations, pluginUiAssemblies);
+            return (new FormRegistry(registrations, pluginUiAssemblies), violations);
         }
     }
 }

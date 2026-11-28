@@ -10,9 +10,26 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// Can use it as is by setting ResourceType value in the attribute decorator
     /// or inherit this class and set ResourceType in the constructor.
     /// </summary>
-    /// <remarks>Inherited class is obviously a different entity,
+    /// <remarks>
+    /// <para>Inherited class is obviously a different entity,
     /// therefore this attribute can only be used either on concrete (final)
-    /// use case (class) or on use case interface (used for business metadata).</remarks>
+    /// use case (class) or on use case interface (used for business metadata).</para>
+    /// <para>Formatting conventions of the texts the GUI shows for an action (in every culture):</para>
+    /// <list type="bullet">
+    /// <item><see cref="ConfirmationQuestion"/> and <see cref="SuccessMessage"/>: <c>{0}</c> is the description of the
+    /// target, the <c>ToString()</c> of the entity, details view or row the action runs on (e.g. "Delete the invoice
+    /// {0}?"); for a use case that itself handles a selection (a dedicated bulk use case), <c>{0}</c> is the number of
+    /// selected rows.</item>
+    /// <item><see cref="BulkConfirmationQuestion"/>: <c>{0}</c> is the number of selected rows, when the action runs once
+    /// per selected row (e.g. "Delete {0} invoices?").</item>
+    /// <item>Only <c>{0}</c> is filled in; a text without it is shown as written. Literal braces are doubled
+    /// (<c>{{</c>, <c>}}</c>).</item>
+    /// <item>When an action runs once per selected row, a failure message is shown as "{description}: {message}": a
+    /// text does not repeat the description of the item.</item>
+    /// </list>
+    /// <para>Only that the texts are well-formed format strings is checked automatically
+    /// (<c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>); what <c>{0}</c> means is a convention.</para>
+    /// </remarks>
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface,
         AllowMultiple = false, Inherited = false)]
     public class UseCaseDescriptionAttribute : Attribute
@@ -23,6 +40,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         private readonly LocalizableString _buttonTitle = new LocalizableString(nameof(ButtonTitle));
         private readonly LocalizableString _menuTitle = new LocalizableString(nameof(MenuTitle));
         private readonly LocalizableString _confirmationQuestion = new LocalizableString(nameof(ConfirmationQuestion));
+        private readonly LocalizableString _bulkConfirmationQuestion = new LocalizableString(nameof(BulkConfirmationQuestion));
         private readonly LocalizableString _successMessage = new LocalizableString(nameof(SuccessMessage));
         private readonly LocalizableString _helpUri = new LocalizableString(nameof(HelpUri));
 
@@ -145,6 +163,42 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         }
 
         /// <summary>
+        /// Gets or sets the BulkConfirmationQuestion attribute property, which may be a resource key string.
+        /// <para>
+        /// Consumers must use the <see cref="GetBulkConfirmationQuestion"/> method to retrieve the UI display string.
+        /// </para>
+        /// </summary>
+        /// <remarks>
+        /// The property contains either the literal, non-localized string or the resource key
+        /// to be used in conjunction with <see cref="ResourceType"/> to configure a localized
+        /// description for display.
+        /// <para>
+        /// The <see cref="GetBulkConfirmationQuestion"/> method will return either the literal, non-localized
+        /// string or the localized string when <see cref="ResourceType"/> has been specified.
+        /// </para>
+        /// </remarks>
+        /// <value>
+        /// BulkConfirmationQuestion is the text of the confirm dialog when the use case is invoked once for each of
+        /// several selected items; <c>{0}</c> is the number of selected items (e.g. "Delete {0} invoices?").
+        /// A <c>null</c> or empty string is legal, and consumers must allow for that.
+        /// </value>
+        [SuppressMessage("Microsoft.Naming", "CA1721:PropertyNamesShouldNotMatchGetMethods", Justification = "The property and method are a matched pair")]
+        public string BulkConfirmationQuestion
+        {
+            get
+            {
+                return this._bulkConfirmationQuestion.Value;
+            }
+            set
+            {
+                if (this._bulkConfirmationQuestion.Value != value)
+                {
+                    this._bulkConfirmationQuestion.Value = value;
+                }
+            }
+        }
+
+        /// <summary>
         /// Gets or sets the SuccessMessage attribute property, which may be a resource key string.
         /// <para>
         /// Consumers must use the <see cref="GetSuccessMessage"/> method to retrieve the UI display string.
@@ -212,11 +266,12 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         }
 
         /// <summary>
-        /// Gets or sets the <see cref="System.Type"/> that contains the resources for 
-        /// <see cref="ButtonTitle"/>,, <see cref="ConfirmationQuestion"/> and <see cref="SuccessMessage"/>.
+        /// Gets or sets the <see cref="System.Type"/> that contains the resources for
+        /// <see cref="ButtonTitle"/>, <see cref="MenuTitle"/>, <see cref="ConfirmationQuestion"/>,
+        /// <see cref="BulkConfirmationQuestion"/> and <see cref="SuccessMessage"/>.
         /// Using <see cref="ResourceType"/> along with these Key properties, allows
-        /// the <see cref="GetButtonTitle"/>, <see cref="GetConfirmationQuestion"/>
-        /// and <see cref="GetSuccessMessage"/> methods to return localized values.
+        /// the <see cref="GetButtonTitle"/>, <see cref="GetMenuTitle"/>, <see cref="GetConfirmationQuestion"/>,
+        /// <see cref="GetBulkConfirmationQuestion"/> and <see cref="GetSuccessMessage"/> methods to return localized values.
         /// </summary>
         public Type ResourceType
         {
@@ -233,6 +288,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                     this._buttonTitle.ResourceType = value;
                     this._menuTitle.ResourceType = value;
                     this._confirmationQuestion.ResourceType = value;
+                    this._bulkConfirmationQuestion.ResourceType = value;
                     this._successMessage.ResourceType = value;
                 }
             }
@@ -329,6 +385,33 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         public string GetConfirmationQuestion()
         {
             return this._confirmationQuestion.GetLocalizableValue();
+        }
+
+        /// <summary>
+        /// Gets the UI display string for BulkConfirmationQuestion.
+        /// <para>
+        /// This can be either a literal, non-localized string provided to <see cref="BulkConfirmationQuestion"/>
+        /// or the localized string found when <see cref="ResourceType"/> has been specified
+        /// and <see cref="BulkConfirmationQuestion"/> represents a resource key within that resource type.
+        /// </para>
+        /// </summary>
+        /// <returns>
+        /// When <see cref="ResourceType"/> has not been specified, the value of
+        /// <see cref="BulkConfirmationQuestion"/> will be returned.
+        /// <para>
+        /// When <see cref="ResourceType"/> has been specified and <see cref="BulkConfirmationQuestion"/>
+        /// represents a resource key within that resource type, then the localized value will be returned.
+        /// </para>
+        /// </returns>
+        /// <exception cref="System.InvalidOperationException">
+        /// After setting both the <see cref="ResourceType"/> property and the <see cref="BulkConfirmationQuestion"/>
+        /// property, but a public static property with a name matching the <see cref="BulkConfirmationQuestion"/>
+        /// value couldn't be found on the <see cref="ResourceType"/>.
+        /// </exception>
+        [SuppressMessage("Microsoft.Design", "CA1024:UsePropertiesWhereAppropriate", Justification = "This method does work using a property of the same name")]
+        public string GetBulkConfirmationQuestion()
+        {
+            return this._bulkConfirmationQuestion.GetLocalizableValue();
         }
 
         /// <summary>

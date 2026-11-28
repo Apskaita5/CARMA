@@ -1,12 +1,15 @@
-﻿using System.Resources;
+﻿using A5Soft.CARMA.Application.Navigation.MainMenus;
+using A5Soft.CARMA.Application.Navigation.UserMenus;
+using System.Resources;
 
 namespace A5Soft.CARMA.Application.Navigation
 {
     /// <summary>
     /// A plugin's part of the main menu: its own group in the plugins' group (wherever the app places it,
     /// <see cref="MenuBuilder.PluginsGroup"/>), and items appended to the app's groups that the app opens to plugins
-    /// (<see cref="Extend"/>). At most one class per plugin assembly, with a public parameterless constructor (checked
-    /// at startup). Used for the tenants the plugin is assigned to.
+    /// (<see cref="Extend"/>); and items of the user menu (<see cref="ExtendUserMenu"/>). At most one class per plugin
+    /// assembly, with a public parameterless constructor (checked at startup). Its main menu part is used for the tenants
+    /// the plugin is assigned to; its user menu items for everyone, as the user menu is the same in every tenant.
     /// </summary>
     /// <remarks>
     /// <para>A plugin only adds: it cannot change, reorder or remove the app's items, and it adds only its own use
@@ -47,5 +50,13 @@ namespace A5Soft.CARMA.Application.Navigation
         /// </summary>
         /// <param name="app">the builder of the additions to the app's groups</param>
         void Extend(PluginMenuExtender app) { }
+
+        /// <summary>
+        /// Adds the plugin's own items to the user menu (<see cref="UserMenuDefinition"/>), after the app's items. Called
+        /// once, at startup; the items show whatever the tenant, so their use cases are not tenant scoped. The default
+        /// adds nothing.
+        /// </summary>
+        /// <param name="userMenu">the builder of the plugin's user menu items</param>
+        void ExtendUserMenu(PluginUserMenuBuilder userMenu) { }
     }
 }

@@ -50,6 +50,13 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
             return value ?? string.Empty;
         }
 
+        /// <inheritdoc cref="IUseCaseMetadata.GetBulkConfirmationQuestion" />
+        public string GetBulkConfirmationQuestion()
+        {
+            var value = _displayAttribute?.GetBulkConfirmationQuestion();
+            return value ?? string.Empty;
+        }
+
         /// <inheritdoc cref="IUseCaseMetadata.GetHelpUri" />
         public string GetHelpUri()
         {

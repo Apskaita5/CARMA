@@ -1,13 +1,15 @@
 using A5Soft.CARMA.Application.Authorization.Authorizers;
 using A5Soft.CARMA.Application.Authorization.Identity;
-using A5Soft.CARMA.Application.Background;
 using A5Soft.CARMA.Application.Background.CronJobs;
 using A5Soft.CARMA.Application.Background.Hosting;
-using A5Soft.CARMA.Application.DataPortal;
 using A5Soft.CARMA.Application.DataPortal.Protocol;
 using A5Soft.CARMA.Application.IoC.Plugins;
 using A5Soft.CARMA.Application.Navigation;
+using A5Soft.CARMA.Application.Navigation.Actions;
 using A5Soft.CARMA.Application.Navigation.Forms;
+using A5Soft.CARMA.Application.Navigation.MainMenus;
+using A5Soft.CARMA.Application.Navigation.UserMenus.Model;
+using A5Soft.CARMA.Application.UnitTests;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.IoC;
 using A5Soft.CARMA.Domain.UnitTests;
@@ -48,7 +50,7 @@ namespace A5Soft.CARMA.Application.IoC
     /// <item>composes the services: a service with more than one default implementation fails; a framework default is
     /// used only where the app does not replace it;</item>
     /// <item>loads every plugin folder (<see cref="IPluginsConfiguration"/>, <see cref="LoadPlugin"/>), then, in plugin
-    /// identifier order, validates each plugin (<see cref="DataPortalConventions"/>, wire names, overrides) and adds
+    /// identifier order, validates each plugin (<see cref="CarmaConventions"/>, wire names, overrides) and adds
     /// it; any violation refuses the plugin, which stops startup. An override of an app scoped service or a singleton
     /// applies app wide (one plugin per service); an override of a tenant scoped service applies to the tenants
     /// assigned the plugin;</item>
@@ -58,8 +60,9 @@ namespace A5Soft.CARMA.Application.IoC
     /// registry (<see cref="BackgroundWork"/>, <see cref="CronSchedules"/>), and adds every service through
     /// <see cref="AddService"/>, each event handler and cron job also under its own type; each tenant scoped
     /// interface through <see cref="AddServiceFactory"/>, choosing the implementation for the scope's tenant.</item>
+    /// </list>
     /// <para>Nothing of the app's own assemblies is validated against the data portal conventions at startup:
-    /// that belongs in a unit test (<see cref="DataPortalConventions.Validate(Assembly)"/>).</para>
+    /// that belongs in a unit test (<see cref="CarmaConventions.Validate(Assembly)"/>).</para>
     /// </remarks>
     public abstract class IoCManagerBase
     {
@@ -141,6 +144,18 @@ namespace A5Soft.CARMA.Application.IoC
         /// <see cref="Initialize"/>.
         /// </summary>
         public FormRegistry Forms { get; private set; }
+
+        /// <summary>
+        /// Gets the actions declared (<see cref="Navigation.Actions.Model.ActionDeclarationBase"/>) in the app's assemblies and the plugin
+        /// libraries; also added to the container. Null before <see cref="Initialize"/>.
+        /// </summary>
+        public ActionCatalog Actions { get; private set; }
+
+        /// <summary>
+        /// Gets the user menu declared by the app (<see cref="Navigation.UserMenus.UserMenuDefinition"/>) and the plugins
+        /// (<see cref="IPluginMenu.ExtendUserMenu"/>); also added to the container. Null before <see cref="Initialize"/>.
+        /// </summary>
+        public UserMenuCatalog UserMenu { get; private set; }
 
         /// <summary>
         /// Gets the application event types, event handlers and cron jobs of this build (also added to the
@@ -423,12 +438,23 @@ namespace A5Soft.CARMA.Application.IoC
             services.Add(Singleton(typeof(IDomainSettings), new DomainSettings(BindingMode)));
             services.Add(Singleton(typeof(IBuildInfo), new BuildInfo(BuildConfiguration)));
             services.Add(Singleton(typeof(PermissionCatalog), permissions));
+
             // the forms and pages of the GUI (in the app's assemblies) and of the plugins (their UI companions included)
             Forms = FormRegistry.Create(appScans.SelectMany(s => s.FormTypes), _plugins.Select(p => (p,
                 pluginScans.Concat(pluginUiScans).Where(s => s.Source == p.Assembly.FullName
                     || s.Source == p.UiAssembly?.FullName).SelectMany(s => s.FormTypes))));
             services.Add(Singleton(typeof(FormRegistry), Forms));
             if (Forms.PluginUiAssemblies.Count > 0) RegisterPluginUiAssemblies(Forms.PluginUiAssemblies);
+
+            // the actions on entities, rows and lists, of the app and of the plugins
+            Actions = ActionCatalog.Create(appScans.SelectMany(s => s.ActionDeclarationTypes),
+                _plugins.Select(p => (p, pluginScans.Where(s => s.Source == p.Assembly.FullName)
+                    .SelectMany(s => s.ActionDeclarationTypes))));
+            services.Add(Singleton(typeof(ActionCatalog), Actions));
+
+            // the user menu, of the app and of every plugin (the same in every tenant)
+            UserMenu = UserMenuCatalog.Create(appScans.SelectMany(s => s.UserMenuDefinitionTypes), _plugins);
+            services.Add(Singleton(typeof(UserMenuCatalog), UserMenu));
 
             // background work: from the final services, so a plugin's handlers and cron jobs are included
             var background = BackgroundWorkRegistry.Create(services,
@@ -521,10 +547,14 @@ namespace A5Soft.CARMA.Application.IoC
             var scan = AssemblyScan.Of(plugin.Assembly);
 
             // the data portal conventions in depth, as a plugin is not under the app's unit tests; then names and overrides
-            var violations = DataPortalConventions.Validate(scan);
+            var violations = CarmaConventions.Validate(scan);
             foreach (var identityType in scan.IdentityTypes) violations.Add(
                 new ConventionViolation(identityType, string.Empty,
                 "is an identity type: only the app declares one, never a plugin"));
+
+            foreach (var definitionType in scan.UserMenuDefinitionTypes) violations.Add(
+                new ConventionViolation(definitionType, string.Empty,
+                "defines a user menu: only the app does; a plugin adds its items through IPluginMenu.ExtendUserMenu"));
 
             names.Merge(scan, (what, existing, type) => violations.Add(new ConventionViolation(type, string.Empty,
                 $"has the same name as {existing.AssemblyQualifiedName}, so the data portal cannot tell them apart")));
@@ -558,7 +588,8 @@ namespace A5Soft.CARMA.Application.IoC
         /// other side of the data portal or another UI must know as well belongs in the plugin library, as only this
         /// UI loads the companion.
         /// </summary>
-        private static void ValidateUiCompanion(PluginAssembly plugin, AssemblyScan scan, List<ConventionViolation> violations)
+        private static void ValidateUiCompanion(PluginAssembly plugin, AssemblyScan scan,
+            List<ConventionViolation> violations)
         {
             void Refuse(Type type, string what) => violations.Add(new ConventionViolation(type, string.Empty,
                 $"is {what} in the UI companion {plugin.UiAssembly.GetName().Name}: it belongs in the plugin library"));
@@ -577,6 +608,8 @@ namespace A5Soft.CARMA.Application.IoC
             foreach (var type in scan.PermissionTypes) Refuse(type, "a permission");
             foreach (var type in scan.PluginMenuTypes) Refuse(type, "a menu part");
             foreach (var type in scan.AppEventTypes) Refuse(type, "an application event");
+            foreach (var type in scan.ActionDeclarationTypes) Refuse(type, "an action declaration");
+            foreach (var type in scan.UserMenuDefinitionTypes) Refuse(type, "a user menu definition");
         }
 
         /// <summary>

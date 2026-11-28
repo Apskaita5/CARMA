@@ -42,8 +42,10 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
         /// <param name="isAdmin">whether the user has every permission, at every level</param>
         /// <param name="isTenantAdmin">whether the user has every tenant scoped permission within the tenant the
         /// identity is fetched for</param>
+        /// <param name="canReadAuditTrace">whether the user may view audit traces; a derived identity passes it from its
+        /// serialization constructor's parameter of the same name, or it is lost across the data portal</param>
         protected CarmaIdentity(string userId, string userName, string email, string phone, string stamp,
-            IReadOnlyCollection<Guid> permissions, bool isAdmin, bool isTenantAdmin)
+            IReadOnlyCollection<Guid> permissions, bool isAdmin, bool isTenantAdmin, bool canReadAuditTrace = false)
         {
             if (string.IsNullOrWhiteSpace(userId)) throw new ArgumentNullException(nameof(userId));
             if (string.IsNullOrWhiteSpace(stamp)) throw new ArgumentNullException(nameof(stamp));
@@ -55,6 +57,7 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
             Stamp = stamp;
             IsAdmin = isAdmin;
             IsTenantAdmin = isTenantAdmin;
+            CanReadAuditTrace = canReadAuditTrace;
             Permissions = (permissions ?? Array.Empty<Guid>()).Distinct().ToArray();
             _permissions = new HashSet<Guid>(Permissions);
             TenantPlugins = Array.Empty<string>();
@@ -75,6 +78,7 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
             Stamp = source.Stamp;
             IsAdmin = source.IsAdmin;
             IsTenantAdmin = source.IsTenantAdmin;
+            CanReadAuditTrace = source.CanReadAuditTrace;
             Permissions = source.Permissions;
             _permissions = source._permissions;
             Ticket = source.Ticket;

@@ -10,9 +10,13 @@ namespace A5Soft.CARMA.Application
 {
     /// <summary>
     /// Creates the app's localized exceptions the framework throws: authorization failures, a service that is
-    /// temporarily unavailable, and a client that does not match the server. Implemented by the app, because the
-    /// messages are localized; called in the current UI culture (on the server, the caller's).
+    /// temporarily unavailable, a client that does not match the server, and the text for an internal error.
+    /// Implemented by the app, because the messages are localized; called in the current UI culture (on the server,
+    /// the caller's).
     /// </summary>
+    /// <remarks>Every member returns an exception with a non-empty message; <see cref="ServiceUnavailable"/> keeps the
+    /// thrown exception as its inner exception. A unit test checks an implementation with
+    /// <c>UnitTests.CarmaConventions.ValidateExceptionFactory</c>.</remarks>
     [Service(ServiceLifetime.Singleton)]
     public interface IExceptionFactory
     {
@@ -51,5 +55,15 @@ namespace A5Soft.CARMA.Application
         /// <param name="data">the details of the mismatch</param>
         /// <param name="innerException">the cause, for the log; pass it as the inner exception</param>
         BusinessException VersionMismatch(VersionMismatchData data, Exception innerException);
+
+        /// <summary>
+        /// Gets the business exception whose message tells the user about an internal error (a bug), e.g. "Internal
+        /// error, please contact the administrator (correlation id {0})". Shown by the GUI for a failed action
+        /// (<see cref="Navigation.Actions.ActionFailure.InternalError"/>), prefixed with the item's description when an
+        /// action runs once per selected row.
+        /// </summary>
+        /// <param name="exception">the error, logged already; pass it as the inner exception</param>
+        /// <param name="correlationId">the id the error is logged under, for the user to quote</param>
+        BusinessException InternalError(Exception exception, string correlationId);
     }
 }

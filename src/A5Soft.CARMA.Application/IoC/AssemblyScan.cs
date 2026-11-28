@@ -8,6 +8,9 @@ using A5Soft.CARMA.Application.Authorization.Identity;
 using A5Soft.CARMA.Application.DataPortal.Protocol;
 using A5Soft.CARMA.Application.HealthChecks;
 using A5Soft.CARMA.Application.Navigation;
+using A5Soft.CARMA.Application.Navigation.Actions.Model;
+using A5Soft.CARMA.Application.Navigation.Forms;
+using A5Soft.CARMA.Application.Navigation.UserMenus;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Events;
 using A5Soft.CARMA.Domain.IoC;
@@ -22,7 +25,7 @@ namespace A5Soft.CARMA.Application.IoC
     /// </summary>
     /// <remarks>
     /// <para>One scan serves <see cref="IoCManagerBase"/>, the app configuration and
-    /// <see cref="DataPortal.DataPortalConventions"/>, so an assembly's types are enumerated once however
+    /// <see cref="UnitTests.CarmaConventions"/>, so an assembly's types are enumerated once however
     /// many of them use it. An application with 10–20k use cases pays for it once.</para>
     /// <para>Scans are kept in a <see cref="ConditionalWeakTable{TKey,TValue}"/>, so a plugin assembly
     /// loaded into a collectible load context can still be unloaded.</para>
@@ -53,11 +56,19 @@ namespace A5Soft.CARMA.Application.IoC
             var identityTypes = new List<Type>();
             var pluginMenuTypes = new List<Type>();
             var formTypes = new List<Type>();
+            var actionDeclarationTypes = new List<Type>();
+            var userMenuDefinitionTypes = new List<Type>();
             var appEventTypes = new List<Type>();
+            var useCaseInterfaces = new List<Type>();
+            var describedTypes = new List<Type>();
+            var queryResultItemTypes = new List<Type>();
             IAssemblyDependencies dependencies = null;
 
             foreach (var type in types)
             {
+                if (type.IsInterface && (type.IsDefined(typeof(UseCaseAttribute), false)
+                    || type.IsDefined(typeof(LocalUseCaseAttribute), false))) useCaseInterfaces.Add(type);
+
                 if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters) continue;
 
                 ProcessDefaultServiceImplementation(type, implementations, remoteServices, trustedWireTypes, healthChecks);
@@ -71,7 +82,11 @@ namespace A5Soft.CARMA.Application.IoC
                     identityTypes.Add(type);
                 if (typeof(IPluginMenu).IsAssignableFrom(type)) pluginMenuTypes.Add(type);
                 if (type.IsDefined(typeof(ServesUseCaseAttribute), false)) formTypes.Add(type);
+                if (typeof(ActionDeclarationBase).IsAssignableFrom(type)) actionDeclarationTypes.Add(type);
+                if (typeof(UserMenuDefinition).IsAssignableFrom(type)) userMenuDefinitionTypes.Add(type);
                 if (typeof(IAppEvent).IsAssignableFrom(type)) appEventTypes.Add(type);
+                if (DescribesEntity(type)) describedTypes.Add(type);
+                if (typeof(QueryResultItemBase).IsAssignableFrom(type)) queryResultItemTypes.Add(type);
 
                 if (forAssembly && typeof(IAssemblyDependencies).IsAssignableFrom(type))
                 {
@@ -92,7 +107,12 @@ namespace A5Soft.CARMA.Application.IoC
             IdentityTypes = identityTypes;
             PluginMenuTypes = pluginMenuTypes;
             FormTypes = formTypes;
+            ActionDeclarationTypes = actionDeclarationTypes;
+            UserMenuDefinitionTypes = userMenuDefinitionTypes;
             AppEventTypes = appEventTypes;
+            UseCaseInterfaces = useCaseInterfaces;
+            DescribedTypes = describedTypes;
+            QueryResultItemTypes = queryResultItemTypes;
         }
 
 
@@ -122,15 +142,47 @@ namespace A5Soft.CARMA.Application.IoC
 
         /// <summary>
         /// Gets the concrete classes marked <see cref="ServesUseCaseAttribute"/>: the GUI's forms and pages, for the
-        /// <see cref="FormRegistry"/>.
+        /// <see cref="Navigation.Forms.FormRegistry"/>.
         /// </summary>
         public IReadOnlyList<Type> FormTypes { get; }
+
+        /// <summary>
+        /// Gets the concrete action declarations (deriving from <see cref="ActionDeclarationBase"/>), for the
+        /// <see cref="Navigation.Actions.ActionCatalog"/>.
+        /// </summary>
+        public IReadOnlyList<Type> ActionDeclarationTypes { get; }
+
+        /// <summary>
+        /// Gets the concrete user menu definitions (deriving from <see cref="UserMenuDefinition"/>), for the
+        /// <see cref="Navigation.UserMenus.Model.UserMenuCatalog"/>.
+        /// </summary>
+        public IReadOnlyList<Type> UserMenuDefinitionTypes { get; }
 
         /// <summary>
         /// Gets the concrete application event types (implementing <see cref="IAppEvent"/>), for the background work
         /// registry.
         /// </summary>
         public IReadOnlyList<Type> AppEventTypes { get; }
+
+        /// <summary>
+        /// Gets the use case interfaces declared (marked <see cref="UseCaseAttribute"/> or
+        /// <see cref="LocalUseCaseAttribute"/>), implemented here or not: their metadata texts are checked by the
+        /// conventions.
+        /// </summary>
+        public IReadOnlyList<Type> UseCaseInterfaces { get; }
+
+        /// <summary>
+        /// Gets the concrete classes that describe an entity to the user with <c>ToString()</c>: deriving from
+        /// <see cref="EntityQueryResultBase{T}"/>, <see cref="EntityQueryResultItemBase{T}"/>,
+        /// <see cref="DomainEntity{T}"/> or <see cref="LookupBase{T}"/>.
+        /// </summary>
+        public IReadOnlyList<Type> DescribedTypes { get; }
+
+        /// <summary>
+        /// Gets the concrete query result items (deriving from <see cref="QueryResultItemBase"/>): rows, replaced and
+        /// never changed in place.
+        /// </summary>
+        public IReadOnlyList<Type> QueryResultItemTypes { get; }
 
         /// <summary>Gets the project assembly dependencies if declared by a <see cref="IAssemblyDependencies"/> implementation.</summary>
         public IAssemblyDependencies ExternalDependencies { get; }
@@ -204,6 +256,22 @@ namespace A5Soft.CARMA.Application.IoC
         public IEnumerable<ApplicationServiceInfo> GetConfigurations(BuildConfiguration forBuildConfiguration)
             => Configurations.Where(t => t.ForBuildConfiguration.Serves(forBuildConfiguration));
 
+
+        /// <summary>
+        /// Gets whether a type derives from one of the generic bases that describe an entity to the user.
+        /// </summary>
+        private static bool DescribesEntity(Type type)
+        {
+            for (var current = type.BaseType; null != current && current != typeof(object); current = current.BaseType)
+            {
+                if (!current.IsGenericType) continue;
+                var definition = current.GetGenericTypeDefinition();
+                if (definition == typeof(EntityQueryResultBase<>) || definition == typeof(EntityQueryResultItemBase<>)
+                    || definition == typeof(DomainEntity<>) || definition == typeof(LookupBase<>)) return true;
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// Gets the entity type T of a class deriving from <see cref="LookupBase{T}"/>; null for any other type.

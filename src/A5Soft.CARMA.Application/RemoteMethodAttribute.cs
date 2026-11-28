@@ -7,7 +7,7 @@ namespace A5Soft.CARMA.Application
     /// There could only be one remote method per remote service interface.
     /// </summary>
     [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
-    public class RemoteMethodAttribute : Attribute
+    public sealed class RemoteMethodAttribute : Attribute
     {
     }
 }

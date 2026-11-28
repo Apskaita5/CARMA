@@ -4,6 +4,7 @@ using A5Soft.CARMA.Application.DataPortal.EndPoints;
 using A5Soft.CARMA.Application.DataPortal.Internal;
 using A5Soft.CARMA.Application.DataPortal.Protocol;
 using A5Soft.CARMA.Application.IoC.Plugins;
+using A5Soft.CARMA.Application.Retry;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Files;
 using Newtonsoft.Json;
@@ -585,7 +586,8 @@ namespace A5Soft.CARMA.Application.DataPortal.Client
 
         /// <summary>
         /// Re-creates the exception of a failure by its class: a <see cref="BusinessException"/> with the server's
-        /// message, a <see cref="NotAuthenticatedException"/>, or a <see cref="RemoteCallException"/> for a fault.
+        /// message (holding a re-created <see cref="TransientException"/> if the failure was transient), a
+        /// <see cref="NotAuthenticatedException"/>, or a <see cref="RemoteCallException"/> for a fault.
         /// </summary>
         /// <param name="error">the error</param>
         /// <param name="reportedByServer">whether the server has reported (and logged) it</param>
@@ -596,7 +598,10 @@ namespace A5Soft.CARMA.Application.DataPortal.Client
             switch (error.Kind)
             {
                 case RemoteErrorKind.Business:
-                    result = new BusinessException(error.Message ?? string.Empty);
+                    result = error.IsTransient
+                        ? new BusinessException(error.Message ?? string.Empty, new TransientException(
+                            error.ServiceName, error.RetryAfter, error.Message ?? string.Empty))
+                        : new BusinessException(error.Message ?? string.Empty);
                     break;
                 case RemoteErrorKind.Unauthenticated:
                     result = new NotAuthenticatedException();
