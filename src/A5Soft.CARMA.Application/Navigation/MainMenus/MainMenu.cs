@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Resources;
 
 namespace A5Soft.CARMA.Application.Navigation.MainMenus
 {
@@ -20,6 +19,10 @@ namespace A5Soft.CARMA.Application.Navigation.MainMenus
             = new Dictionary<string, (MenuItem, string, bool)>(StringComparer.Ordinal);
         private readonly IReadOnlyList<PluginAssembly> _plugins;
         private readonly List<MenuItem> _pluginGroups = new List<MenuItem>();
+        private readonly List<MenuItem> _topGroups = new List<MenuItem>();
+        private Place _pluginsPlace;
+        private Place _topGroupsPlace;
+        private int _places;
         private readonly IMetadataProvider _metadata;
         private readonly Action<MainMenu> _authorize;
 
@@ -50,8 +53,15 @@ namespace A5Soft.CARMA.Application.Navigation.MainMenus
         internal bool PluginsPlaced { get; private set; }
 
         /// <summary>
-        /// Gets a value indicating whether any of the tenant's plugins has a group of its own with a use case item
-        /// (<see cref="BuildPluginGroups"/>): the app must then place the plugins' group.
+        /// Gets a value indicating whether the app has placed the plugins' top level groups
+        /// (<see cref="MenuBuilder.PluginTopGroups"/>).
+        /// </summary>
+        internal bool TopGroupsPlaced => null != _topGroupsPlace;
+
+        /// <summary>
+        /// Gets a value indicating whether any of the tenant's plugins has a group of its own in the plugins' group,
+        /// with a use case item (<see cref="BuildPluginGroups"/>, <see cref="BuildPluginTopGroups"/>): the app must
+        /// then place the plugins' group.
         /// </summary>
         internal bool HasPluginGroups => _pluginGroups.Count > 0;
 
@@ -70,14 +80,36 @@ namespace A5Soft.CARMA.Application.Navigation.MainMenus
         /// groups (<see cref="GuiMenuBuilder.In"/>). Only the GUI app can change the app's groups; nobody can change
         /// the plugins' groups.
         /// </summary>
-        /// <param name="resources">the GUI app's resources for the labels of its groups and actions</param>
+        /// <remarks>The labels of the GUI app's groups and actions are resolved through the assembly that declares
+        /// <paramref name="build"/> (a lambda's or a method's), from the resources it declares (see
+        /// <see cref="IMetadataProvider.GetMenuText"/>).</remarks>
         /// <param name="build">builds the additions</param>
         /// <returns>this menu</returns>
-        public MainMenu Extend(ResourceManager resources, Action<GuiMenuBuilder> build)
+        /// <exception cref="ArgumentException">the assembly of <paramref name="build"/> cannot be told (a dynamic
+        /// method): use <see cref="Extend(Type, Action{GuiMenuBuilder})"/></exception>
+        public MainMenu Extend(Action<GuiMenuBuilder> build)
         {
             if (null == build) throw new ArgumentNullException(nameof(build));
 
-            build(new GuiMenuBuilder(this, null, new MenuPart("the GUI app", resources, _metadata)));
+            return Extend(build.Method.DeclaringType ?? throw new ArgumentException(
+                $"The assembly of the builder cannot be told: pass its text owner type to {nameof(Extend)}.",
+                nameof(build)), build);
+        }
+
+        /// <summary>
+        /// Adds the GUI app's own items, as <see cref="Extend(Action{GuiMenuBuilder})"/>, with the labels resolved
+        /// through the assembly of the type given.
+        /// </summary>
+        /// <param name="textOwner">a type of the assembly whose resources hold the labels, e.g. the GUI's main
+        /// form</param>
+        /// <param name="build">builds the additions</param>
+        /// <returns>this menu</returns>
+        public MainMenu Extend(Type textOwner, Action<GuiMenuBuilder> build)
+        {
+            if (null == textOwner) throw new ArgumentNullException(nameof(textOwner));
+            if (null == build) throw new ArgumentNullException(nameof(build));
+
+            build(new GuiMenuBuilder(this, null, new MenuPart("the GUI app", textOwner, _metadata)));
 
             TrimSeparators();
             Refresh();
@@ -110,34 +142,53 @@ namespace A5Soft.CARMA.Application.Navigation.MainMenus
         }
 
         /// <summary>
-        /// Builds the group of each of the tenant's plugins (<see cref="IPluginMenu.Build"/>), before the app builds
-        /// its menu, and keeps those with a use case item, for <see cref="PlacePlugins"/>: a plugin that only extends
-        /// the app's groups has none.
+        /// Builds the group of each of the tenant's plugins in the plugins' group (<see cref="IPluginMenu.Build"/>),
+        /// before the app builds its menu, and keeps those with a use case item, for <see cref="PlacePluginGroups"/>: a
+        /// plugin that only extends the app's groups, or only has a top level group, has none.
         /// </summary>
         internal void BuildPluginGroups()
         {
             foreach (var plugin in _plugins)
             {
-                var part = PartOf(plugin);
-                Func<string> label = null;   // checked only for a group that is kept
-                var group = MenuItem.CreateGroup(MainMenuProviderBase.GetPluginGroupKey(plugin.Id),
-                    () => label(), plugin.Menu.Icon);
-
-                RegisterGroup(group, part.Owner);
-                plugin.Menu.Build(new PluginMenuBuilder(this, group, part));
-
-                if (group.Descendants().Any(i => i.ItemType == MenuItemType.UseCase))
-                {
-                    label = part.Text(plugin.Menu.TextKey);
-                    _pluginGroups.Add(group);
-                }
-                else Unregister(group.Name);
+                var group = BuildGroup(plugin, MainMenuProviderBase.GetPluginGroupKey(plugin.Id),
+                    plugin.Menu.PluginName, plugin.Menu.Build, plugin.Name);
+                if (null != group) _pluginGroups.Add(group);
             }
         }
 
         /// <summary>
-        /// Places the plugins' group in a group (at the top level for null), with the group of each of the tenant's
-        /// plugins that has one, sorted by their labels. Places nothing if there is no such plugin.
+        /// Builds the top level group of each of the tenant's plugins that has one (<see cref="IPluginMenu.TopMenuName"/>,
+        /// <see cref="IPluginMenu.BuildTopGroup"/>), after the app has built its menu, and keeps those with a use case
+        /// item, for <see cref="PlacePluginGroups"/>, in the order of the plugins' registration. If the app has not
+        /// placed the plugins' top level groups (<see cref="MenuBuilder.PluginTopGroups"/>), a plugin's top level group
+        /// becomes its group in the plugins' group, labeled with the plugin's name; unless the plugin has a group
+        /// there already, when its top level group is left out.
+        /// </summary>
+        internal void BuildPluginTopGroups()
+        {
+            foreach (var plugin in _plugins.Where(p => !string.IsNullOrWhiteSpace(p.Menu.TopMenuName)))
+            {
+                if (TopGroupsPlaced)
+                {
+                    var group = BuildGroup(plugin, MainMenuProviderBase.GetPluginTopGroupKey(plugin.Id),
+                        plugin.Menu.TopMenuName, plugin.Menu.BuildTopGroup);
+                    if (null != group) _topGroups.Add(group);
+                }
+                else
+                {
+                    var key = MainMenuProviderBase.GetPluginGroupKey(plugin.Id);
+                    if (_pluginGroups.Any(g => g.Name == key)) continue;
+
+                    var group = BuildGroup(plugin, key, plugin.Menu.PluginName,
+                        plugin.Menu.BuildTopGroup, plugin.Name);
+                    if (null != group) _pluginGroups.Add(group);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Marks the place of the plugins' group in a group (at the top level for null); the group itself is placed
+        /// after the app has built its menu (<see cref="PlacePluginGroups"/>).
         /// </summary>
         /// <param name="parent">the group to place it in; null for the top level</param>
         /// <param name="app">the app's part of the menu</param>
@@ -153,16 +204,56 @@ namespace A5Soft.CARMA.Application.Navigation.MainMenus
             var text = app.Text(textKey);
             PluginsPlaced = true;
 
-            if (_plugins.Count < 1) return;
+            _pluginsPlace = new Place(parent, null == parent ? _topItems.Count : parent.Items.Count, _places++,
+                text, icon, app.Owner);
+        }
 
-            if (_pluginGroups.Count < 1) return;
+        /// <summary>
+        /// Marks the place of the plugins' top level groups, at the top level; the groups themselves are placed after
+        /// the app has built its menu (<see cref="PlacePluginGroups"/>). The mark is not an item of the menu.
+        /// </summary>
+        /// <param name="parent">the group the app is building; must be null (the top level)</param>
+        /// <param name="app">the app's part of the menu</param>
+        /// <exception cref="InvalidOperationException">not at the top level, or placed already</exception>
+        internal void PlaceTopGroups(MenuItem parent, MenuPart app)
+        {
+            if (null != parent) throw new InvalidOperationException(
+                $"The plugins' top level groups can only be placed at the top level; {app.Owner} places them in " +
+                $"group '{parent.Name}'.");
+            if (TopGroupsPlaced) throw new InvalidOperationException(
+                $"The plugins' top level groups have been placed already; {app.Owner} can place them once only.");
 
-            var pluginsGroup = MenuItem.CreateGroup(MainMenuProviderBase.PluginsGroupKey, text, icon);
-            RegisterGroup(pluginsGroup, app.Owner);
-            if (null == parent) AddTopItem(pluginsGroup);
-            else parent.Add(pluginsGroup);
+            _topGroupsPlace = new Place(null, _topItems.Count, _places++, null, null, app.Owner);
+        }
 
-            foreach (var group in _pluginGroups) pluginsGroup.Add(group);
+        /// <summary>
+        /// Places the plugins' group, with the plugins' groups sorted by their labels, if any plugin has a group there;
+        /// and the plugins' top level groups, in the order of the plugins' registration; where the app has marked their
+        /// places while building its menu.
+        /// </summary>
+        internal void PlacePluginGroups()
+        {
+            var inserts = new List<(Place Place, IReadOnlyList<MenuItem> Items)>();
+
+            if (null != _pluginsPlace && _pluginGroups.Count > 0)
+            {
+                var pluginsGroup = MenuItem.CreateGroup(MainMenuProviderBase.PluginsGroupKey, _pluginsPlace.Text,
+                    _pluginsPlace.Icon);
+                RegisterGroup(pluginsGroup, _pluginsPlace.Owner);
+                foreach (var group in _pluginGroups) pluginsGroup.Add(group);
+                inserts.Add((_pluginsPlace, new[] { pluginsGroup }));
+            }
+
+            if (null != _topGroupsPlace && _topGroups.Count > 0) inserts.Add((_topGroupsPlace, _topGroups));
+
+            // the builders only append, so the marked indexes hold; the later place first, so that the earlier holds too
+            foreach (var insert in inserts
+                .OrderByDescending(i => i.Place.Index)
+                .ThenByDescending(i => i.Place.Order))
+            {
+                if (null == insert.Place.Parent) _topItems.InsertRange(insert.Place.Index, insert.Items);
+                else insert.Place.Parent.Insert(insert.Place.Index, insert.Items);
+            }
 
             SortPluginGroups();
         }
@@ -208,18 +299,55 @@ namespace A5Soft.CARMA.Application.Navigation.MainMenus
         }
 
 
-        private MenuPart PartOf(PluginAssembly plugin)
-            => new MenuPart($"plugin {plugin.Id}", plugin.Menu.Resources, _metadata, plugin.Id, plugin.Assembly);
-
-        private static string LabelOf(PluginAssembly plugin)
+        /// <summary>
+        /// Builds a group of a plugin, and keeps it if it has a use case item: checks its label then.
+        /// </summary>
+        /// <param name="plugin">the plugin</param>
+        /// <param name="key">the group's key</param>
+        /// <param name="textKey">the text key of the group's label</param>
+        /// <param name="build">builds the group</param>
+        /// <param name="fallback">the label if the text is missing (the plugin's display name, for its group in the
+        /// plugins' group); null to throw instead</param>
+        /// <returns>the group; null if it has no use case item</returns>
+        private MenuItem BuildGroup(PluginAssembly plugin, string key, string textKey, Action<PluginMenuBuilder> build,
+            string fallback = null)
         {
+            var part = PartOf(plugin, key);
+            Func<string> label = null;   // checked only for a group that is kept
+            var group = MenuItem.CreateGroup(key, () => label(), plugin.Menu.Icon);
+
+            RegisterGroup(group, part.Owner);
+            build(new PluginMenuBuilder(this, group, part));
+
+            if (group.Descendants().Any(i => i.ItemType == MenuItemType.UseCase))
+            {
+                label = null == fallback || !string.IsNullOrWhiteSpace(textKey)
+                    ? part.Text(textKey, fallback)
+                    : () => fallback;
+                return group;
+            }
+
+            Unregister(key);
+            return null;
+        }
+
+        private MenuPart PartOf(PluginAssembly plugin, string keyPrefix = null)
+            => new MenuPart($"plugin {plugin.Id}", plugin.Menu.GetType(),
+                _metadata, plugin.Id, plugin, keyPrefix: keyPrefix);
+
+        /// <summary>
+        /// Gets a plugin's label for ordering: its name's text, or its display name if there is none.
+        /// </summary>
+        private string LabelOf(PluginAssembly plugin)
+        {
+            if (string.IsNullOrWhiteSpace(plugin.Menu.PluginName)) return plugin.Name;
             try
             {
-                return plugin.Menu.Resources?.GetString(plugin.Menu.TextKey ?? string.Empty) ?? plugin.Id;
+                return _metadata.GetMenuText(plugin.Menu.GetType(), plugin.Menu.PluginName) ?? plugin.Name;
             }
-            catch (MissingManifestResourceException)
+            catch (InvalidOperationException)
             {
-                return plugin.Id;
+                return plugin.Name;
             }
         }
 
@@ -233,5 +361,29 @@ namespace A5Soft.CARMA.Application.Navigation.MainMenus
         private void SortPluginGroups()
             => FindGroup(MainMenuProviderBase.PluginsGroupKey)?.SortItems(
                 StringComparer.Create(CultureInfo.CurrentUICulture, true));
+
+        /// <summary>A place the app has marked for the plugins' groups while building its menu.</summary>
+        private sealed class Place
+        {
+            internal Place(MenuItem parent, int index, int order, Func<string> text, string icon, string owner)
+            {
+                Parent = parent;
+                Index = index;
+                Order = order;
+                Text = text;
+                Icon = icon;
+                Owner = owner;
+            }
+
+            /// <summary>Gets the group of the place; null for the top level.</summary>
+            internal MenuItem Parent { get; }
+            /// <summary>Gets the index of the place among the items of its group when it was marked.</summary>
+            internal int Index { get; }
+            /// <summary>Gets the order in which the places were marked, for two at the same index.</summary>
+            internal int Order { get; }
+            internal Func<string> Text { get; }
+            internal string Icon { get; }
+            internal string Owner { get; }
+        }
     }
 }

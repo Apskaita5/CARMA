@@ -24,7 +24,8 @@ namespace A5Soft.CARMA.Application
         IClientDataPortal DataPortal { get; }
 
         /// <summary>
-        /// Gets the logger.
+        /// Gets the logger of the scope (<see cref="IAuthenticationStateProvider.Logger"/>):
+        /// every entry carries the scope's session id.
         /// </summary>
         ILogger Logger { get; }
 

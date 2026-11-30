@@ -298,7 +298,7 @@ namespace A5Soft.CARMA.Application.Navigation.Actions
                     continue;
                 }
 
-                if (null != action.PluginId && action.UseCaseType.Assembly != pluginById[action.PluginId].Assembly)
+                if (null != action.PluginId && !pluginById[action.PluginId].Owns(action.UseCaseType.Assembly))
                 {
                     Refuse("a plugin declares actions with its own use cases only");
                     continue;
@@ -387,8 +387,7 @@ namespace A5Soft.CARMA.Application.Navigation.Actions
         internal static bool IsUseCase(Type type) => null != type && type.IsInterface
             && (type.IsDefined(typeof(UseCaseAttribute), false) || type.IsDefined(typeof(LocalUseCaseAttribute), false));
 
-        private static bool IsOwn(Type type, PluginAssembly plugin)
-            => type.Assembly == plugin.Assembly || type.Assembly == plugin.UiAssembly;
+        private static bool IsOwn(Type type, PluginAssembly plugin) => plugin.Owns(type.Assembly);
 
         /// <summary>An interface or abstract class leaves it to its implementations.</summary>
         private static bool DescribesItself(Type type)

@@ -42,10 +42,9 @@ namespace A5Soft.CARMA.Application
         /// <param name="dataPortal">the client data portal of the scope</param>
         /// <param name="exceptions">the app's factory of localized exceptions</param>
         /// <param name="clientCache">the scope's client cache, for the lookups fetched from a remote server</param>
-        /// <param name="logger">a logger; null for none</param>
         protected GenericLookupService(IAuthenticationStateProvider authenticationStateProvider,
             IAuthorizationProvider authorizationProvider, IClientDataPortal dataPortal,
-            IExceptionFactory exceptions, IClientCache clientCache, ILogger logger = null)
+            IExceptionFactory exceptions, IClientCache clientCache)
         {
             _exceptions = exceptions ?? throw new ArgumentNullException(nameof(exceptions));
             _authenticationStateProvider = authenticationStateProvider
@@ -53,15 +52,14 @@ namespace A5Soft.CARMA.Application
             AuthorizationProvider = authorizationProvider ?? throw new ArgumentNullException(nameof(authorizationProvider));
             _dataPortal = dataPortal ?? throw new ArgumentNullException(nameof(dataPortal));
             _clientCache = clientCache ?? throw new ArgumentNullException(nameof(clientCache));
-            Logger = logger;
         }
 
 
         /// <summary>Gets the authorization rules of the use cases.</summary>
         protected IAuthorizationProvider AuthorizationProvider { get; }
 
-        /// <summary>Gets the logger; null for none.</summary>
-        protected ILogger Logger { get; }
+        /// <summary>Gets the scope's logger (<see cref="IAuthenticationStateProvider.Logger"/>).</summary>
+        protected ILogger Logger => _authenticationStateProvider.Logger;
 
 
         /// <inheritdoc />
@@ -72,7 +70,7 @@ namespace A5Soft.CARMA.Application
         {
             if (null == requesterType) throw new ArgumentNullException(nameof(requesterType));
 
-            Logger?.LogMethodEntry(this.GetType(), nameof(FetchAsync), requesterType);
+            Logger.LogMethodEntry(this.GetType(), nameof(FetchAsync), requesterType);
 
             List<TLookup> result;
             try
@@ -105,7 +103,7 @@ namespace A5Soft.CARMA.Application
                 throw toThrow;
             }
 
-            Logger?.LogMethodExit(this.GetType(), nameof(FetchAsync));
+            Logger.LogMethodExit(this.GetType(), nameof(FetchAsync));
 
             return result;
         }

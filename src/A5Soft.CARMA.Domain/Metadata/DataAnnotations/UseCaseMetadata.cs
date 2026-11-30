@@ -1,13 +1,17 @@
-﻿using System;
+﻿using A5Soft.CARMA.Domain.Reflection;
+using System;
+using System.Collections.Generic;
+using System.Reflection;
 
 namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
 {
     /// <summary>
-    ///  a metadata description for use case (type) using DataAnnotations attributes
+    /// A metadata description for a use case (type) using <see cref="UseCaseDescriptionAttribute"/>.
     /// </summary>
     public class UseCaseMetadata : IUseCaseMetadata
     {
-        private readonly UseCaseDescriptionAttribute _displayAttribute = null;
+        private readonly UseCaseDescriptionAttribute _descriptionAttribute = null;
+        private readonly Assembly _assembly = null;
 
 
         internal UseCaseMetadata(Type useCaseType) 
@@ -18,76 +22,69 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                 "Metadata can only be defined for classes or interfaces.", nameof(useCaseType));
 
             UseCaseType = useCaseType;
-            _displayAttribute = GetDescriptionAttribute(useCaseType);
+            _descriptionAttribute = FindDescription(useCaseType, out var declaredOn);
+            if (null != _descriptionAttribute)
+            {
+                _assembly = declaredOn.Assembly;
+                ResourceResolver.EnsureConfigured(_assembly);
+            }
         }
 
+        #region Interface Methods
 
         /// <inheritdoc cref="IUseCaseMetadata.UseCaseType" />
         public Type UseCaseType { get; }
 
+
         /// <inheritdoc cref="IUseCaseMetadata.GetButtonTitle" />
         public string GetButtonTitle()
-        {
-            if (null == _displayAttribute) return UseCaseType.Name.SplitCamelCase();
-
-            var value = _displayAttribute.GetButtonTitle();
-            return value.IsNullOrWhiteSpace() ? UseCaseType.Name.SplitCamelCase() : value;
-        }
+            => Resolve(UseCaseDescriptionAttribute.ButtonTitleMember) ?? UseCaseType.Name.SplitCamelCase();
 
         /// <inheritdoc cref="IUseCaseMetadata.GetMenuTitle" />
         public string GetMenuTitle()
-        {
-            if (null == _displayAttribute) return UseCaseType.Name.SplitCamelCase();
-
-            var value = _displayAttribute.GetMenuTitle();
-            return value.IsNullOrWhiteSpace() ? UseCaseType.Name.SplitCamelCase() : value;
-        }
+            => Resolve(UseCaseDescriptionAttribute.MenuTitleMember) ?? UseCaseType.Name.SplitCamelCase();
 
         /// <inheritdoc cref="IUseCaseMetadata.GetConfirmationQuestion" />
         public string GetConfirmationQuestion()
-        {
-            var value = _displayAttribute?.GetConfirmationQuestion();
-            return value ?? string.Empty;
-        }
+            => Resolve(UseCaseDescriptionAttribute.ConfirmationQuestionMember) ?? string.Empty;
 
         /// <inheritdoc cref="IUseCaseMetadata.GetBulkConfirmationQuestion" />
         public string GetBulkConfirmationQuestion()
-        {
-            var value = _displayAttribute?.GetBulkConfirmationQuestion();
-            return value ?? string.Empty;
-        }
+            => Resolve(UseCaseDescriptionAttribute.BulkConfirmationQuestionMember) ?? string.Empty;
 
         /// <inheritdoc cref="IUseCaseMetadata.GetHelpUri" />
-        public string GetHelpUri()
-        {
-            var value = _displayAttribute?.GetHelpUri();
-            return value ?? string.Empty;
-        }
+        public string GetHelpUri() => Resolve(UseCaseDescriptionAttribute.HelpUriMember) ?? string.Empty;
 
         /// <inheritdoc cref="IUseCaseMetadata.GetSuccessMessage" />
         public string GetSuccessMessage()
+            => Resolve(UseCaseDescriptionAttribute.SuccessMessageMember) ?? string.Empty;
+
+        #endregion
+
+        #region Helper Methods
+
+        /// <summary>
+        /// Finds the <see cref="UseCaseDescriptionAttribute"/> of a use case: on the type itself, else on the most
+        /// specific of its interfaces (incl. inherited ones) that declare one. Not inherited through base classes.
+        /// </summary>
+        /// <param name="useCaseType">the use case (a class or an interface)</param>
+        /// <param name="declaredOn">the type that declares the attribute found</param>
+        /// <param name="ambiguous">the unrelated interfaces declaring one, if more than one; otherwise empty</param>
+        internal static UseCaseDescriptionAttribute FindDescription(Type useCaseType, out Type declaredOn,
+            out IReadOnlyList<Type> ambiguous)
+            => useCaseType.GetTypeAttributeWithInterfaces<UseCaseDescriptionAttribute>(
+                null, out declaredOn, out ambiguous);
+
+        /// <inheritdoc cref="FindDescription(Type, out Type, out IReadOnlyList{Type})"/>
+        internal static UseCaseDescriptionAttribute FindDescription(Type useCaseType, out Type declaredOn)
+            => FindDescription(useCaseType, out declaredOn, out _);
+
+        private string Resolve(string member)
         {
-            var value = _displayAttribute?.GetSuccessMessage();
-            return value ?? string.Empty;
+            if (null == _descriptionAttribute) return null;
+            return ResourceResolver.Resolve(_assembly, _descriptionAttribute.Key, member);
         }
 
-
-        private static UseCaseDescriptionAttribute GetDescriptionAttribute(Type useCaseType)
-        {
-            var displayAttributes = useCaseType.GetCustomAttributes(typeof(UseCaseDescriptionAttribute), false);
-            if ((null == displayAttributes || displayAttributes.Length < 1) && useCaseType.IsClass)
-            {
-                foreach (Type useCaseInterface in useCaseType.GetInterfaces())
-                {
-                    displayAttributes = useCaseInterface.GetCustomAttributes(typeof(UseCaseDescriptionAttribute), false);
-                    if (null != displayAttributes && displayAttributes.Length > 0) break;
-                }
-            }
-
-            if (null != displayAttributes && displayAttributes.Length > 0)
-                return (UseCaseDescriptionAttribute)displayAttributes[0];
-
-            return null;
-        }
+        #endregion
     }
 }

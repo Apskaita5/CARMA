@@ -77,7 +77,7 @@ namespace A5Soft.CARMA.Application.Navigation.Forms
             var violations = new List<ConventionViolation>();
             var registrations = new List<FormRegistration>();
             var plugins = (pluginForms ?? Enumerable.Empty<(PluginAssembly, IEnumerable<Type>)>()).ToList();
-            var pluginAssemblies = new HashSet<Assembly>(plugins.Select(p => p.Plugin.Assembly));
+            var pluginAssemblies = new HashSet<Assembly>(plugins.SelectMany(p => p.Plugin.Assemblies));
 
             void Add(Type formType, PluginAssembly plugin)
             {
@@ -92,7 +92,7 @@ namespace A5Soft.CARMA.Application.Navigation.Forms
                         continue;
                     }
 
-                    if (null != plugin && pluginAssemblies.Contains(useCase.Assembly) && useCase.Assembly != plugin.Assembly)
+                    if (null != plugin && pluginAssemblies.Contains(useCase.Assembly) && !plugin.Owns(useCase.Assembly))
                     {
                         violations.Add(new ConventionViolation(formType, string.Empty,
                             $"serves {useCase.FullName} of another plugin: a plugin serves its own use cases and the app's"));
@@ -115,7 +115,7 @@ namespace A5Soft.CARMA.Application.Navigation.Forms
                 foreach (var type in types.Distinct()) Add(type, plugin);
 
             var pluginUiAssemblies = plugins.OrderBy(p => p.Plugin.Id, StringComparer.OrdinalIgnoreCase)
-                .SelectMany(p => new[] { p.Plugin.Assembly, p.Plugin.UiAssembly }
+                .SelectMany(p => p.Plugin.Assemblies.Concat(new[] { p.Plugin.UiAssembly })
                     .Where(a => null != a && (a == p.Plugin.UiAssembly || registrations.Any(r => r.FormType.Assembly == a))))
                 .Distinct().ToList();
 

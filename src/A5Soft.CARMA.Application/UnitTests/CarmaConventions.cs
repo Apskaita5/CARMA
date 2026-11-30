@@ -76,9 +76,13 @@ namespace A5Soft.CARMA.Application.UnitTests
     /// </list>
     /// <para><b>Identities</b>: an identity type (deriving from <see cref="CarmaIdentity"/>) has a private
     /// [SerializationConstructor] and no writable field.</para>
-    /// <para><b>Services</b> (unit tests only): a singleton service takes only singletons; the app's
-    /// <see cref="IExceptionFactory"/> returns exceptions with a message, and <see cref="IExceptionFactory.ServiceUnavailable"/>
-    /// keeps the thrown exception as its inner exception (<see cref="ValidateExceptionFactory"/>).</para>
+    /// <para><b>Services</b> (unit tests only): a singleton service takes only singletons; a scoped or transient
+    /// service (a use case among them) does not take the <see cref="ILogger"/> singleton alongside the scope's
+    /// <see cref="IAuthenticationStateProvider"/> or an <see cref="IApplicationContext"/>, whose logger
+    /// (<see cref="IAuthenticationStateProvider.Logger"/>, <see cref="IApplicationContext.Logger"/>) adds the session id
+    /// to every entry; the app's <see cref="IExceptionFactory"/> returns exceptions with a message,
+    /// and <see cref="IExceptionFactory.ServiceUnavailable"/> keeps the thrown exception as its inner exception
+    /// (<see cref="ValidateExceptionFactory"/>).</para>
     /// <para><b>Descriptions and rows</b> (also for plugins at startup):</para>
     /// <list type="bullet">
     /// <item>every concrete class deriving from <see cref="EntityQueryResultBase{T}"/>,
@@ -92,17 +96,24 @@ namespace A5Soft.CARMA.Application.UnitTests
     /// <para><b>Metadata texts</b> (unit tests only), of every use case interface, in every culture given: the
     /// confirmation question, the bulk confirmation question and the success message are well-formed format strings
     /// filling at most <c>{0}</c> (literal braces doubled). What <c>{0}</c> means is a convention
-    /// (<see cref="Domain.Metadata.DataAnnotations.UseCaseDescriptionAttribute"/>).</para>
+    /// (<see cref="UseCaseDescriptionAttribute"/>).</para>
     /// <para><b>Actions</b> (unit tests only; at startup for every app): every check of
-    /// <see cref="Navigation.Actions.ActionCatalog"/> over the assembly's declarations (with the row descriptions of the
+    /// <see cref="ActionCatalog"/> over the assembly's declarations (with the row descriptions of the
     /// assemblies it references), and <c>Confirm()</c> against the metadata.</para>
     /// <para><b>Forms</b> (unit tests only; at startup for every app): no two forms of the assembly serve a use case as
-    /// the same kind, and a form serves only use case interfaces (<see cref="Navigation.Forms.FormRegistry"/>).</para>
+    /// the same kind, and a form serves only use case interfaces (<see cref="FormRegistry"/>).</para>
     /// <para>Each run uses its own contract resolver, discarded afterwards, so validation keeps nothing in
     /// memory.</para>
     /// <para><b>User menu</b> (unit tests only; at startup for every app): the assembly defines at most one, and it
     /// passes every check of <see cref="UserMenuCatalog"/> (use cases, arguments, the tenants query, no tenant scoped
     /// items), and <c>Confirm()</c> against the metadata.</para>
+    /// <para><b>Domain metadata</b>: the metadata declarations of every type and enum
+    /// (<see cref="DomainConventions"/>; also for plugins at startup, and at run time for each type when its metadata is
+    /// built); unit tests only: every resource type the assembly declares is valid and, in every culture given, the
+    /// resources hold the texts its keys require (Name and Description of a property, Name of an enum value, NameForNew
+    /// of a type plus NameForOld of an entity type, Name of a method). Orphan texts: <see cref="ValidateResourceUsage"/>.
+    /// The checks apply to whatever the assembly contains, so the same call serves a domain assembly, an application
+    /// assembly and an assembly holding both.</para>
     /// </remarks>
     public static class CarmaConventions
     {
@@ -193,13 +204,60 @@ namespace A5Soft.CARMA.Application.UnitTests
             metadata = metadata ?? new DefaultMetadataProvider();
 
             var scan = AssemblyScan.Of(assembly);
+            var cultureList = (cultures ?? new[] { CultureInfo.CurrentUICulture }).ToList();
             var violations = Validate(scan);
             // unit tests only: not part of plugin validation at startup
             ValidateSingletonDependencies(scan, violations);
-            ValidateMetadataTexts(scan, metadata, (cultures ?? new[] { CultureInfo.CurrentUICulture }).ToList(), violations);
+            ValidateSessionLogging(scan, violations);
+            ValidateResources(assembly, scan, cultureList, violations);
+            ValidateMetadataTexts(scan, metadata, cultureList, violations);
             ValidateActions(assembly, scan, metadata, violations);
             ValidateForms(assembly, scan, violations);
             ValidateUserMenu(scan, metadata, violations);
+            return violations;
+        }
+
+        /// <summary>
+        /// Finds the display texts of the resources an assembly owns that no metadata attribute uses: entries named as a
+        /// key and a known member (e.g. <c>Client_Code_Name</c>) whose key is used neither by the assembly itself nor by
+        /// the other assemblies given. Other entries are ignored: e.g. messages, and the main menu's texts
+        /// (<c>{key}_MenuText</c>), whose keys only the menu building code knows (a missing one is found when the menu is
+        /// built). Unit tests only, and not part of <see cref="Validate(Assembly, IMetadataProvider, IEnumerable{CultureInfo})"/>,
+        /// as a host's keys may be used only by its plugins: pass them as the using assemblies.
+        /// </summary>
+        /// <param name="resourceAssembly">the assembly owning the resources (declaring and defining the resource types)</param>
+        /// <param name="usingAssemblies">the other assemblies using its keys (e.g. plugins); null for none</param>
+        /// <returns>a violation per orphan entry; empty if none</returns>
+        public static IReadOnlyList<ConventionViolation> ValidateResourceUsage(Assembly resourceAssembly,
+            IEnumerable<Assembly> usingAssemblies = null)
+        {
+            if (null == resourceAssembly) throw new ArgumentNullException(nameof(resourceAssembly));
+
+            var violations = new List<ConventionViolation>();
+            if (null != ResourceResolver.GetConfigurationError(resourceAssembly)) return violations;
+
+            var usedKeys = new HashSet<string>(new[] { resourceAssembly }
+                .Concat(usingAssemblies ?? Enumerable.Empty<Assembly>())
+                .Distinct()
+                .SelectMany(a => GetKeyUsages(AssemblyScan.Of(a)))
+                .Select(u => u.Key), StringComparer.Ordinal);
+
+            foreach (var source in ResourceResolver.GetResourceSources(resourceAssembly)
+                .Where(s => s.Key.Assembly == resourceAssembly))
+            {
+                foreach (var entry in ResourceResolver.GetEntryNames(source.Value))
+                {
+                    var member = KnownResourceMembers.FirstOrDefault(m =>
+                        entry.Length > m.Length + ResourceResolver.Separator.Length
+                        && entry.EndsWith(ResourceResolver.Separator + m, StringComparison.Ordinal));
+                    if (null == member) continue;
+
+                    var key = entry.Substring(0, entry.Length - member.Length - ResourceResolver.Separator.Length);
+                    if (!usedKeys.Contains(key)) violations.Add(new ConventionViolation(source.Key, entry,
+                        $"is a text of key {key}, which no metadata attribute uses"));
+                }
+            }
+
             return violations;
         }
 
@@ -267,6 +325,9 @@ namespace A5Soft.CARMA.Application.UnitTests
         {
             var violations = new List<ConventionViolation>();
             var walker = new Walker(violations);
+
+            // the domain metadata declarations, per type (the same checks run at run time when metadata is built)
+            ValidateDomainMetadata(scan, violations);
 
             // a local use case: authorized like a remote one, never called through the data portal
             foreach (var localUseCase in scan.ServiceImplementations
@@ -485,6 +546,33 @@ namespace A5Soft.CARMA.Application.UnitTests
                     }
         }
 
+        /// <summary>
+        /// Checks that a scoped or transient service logs through the scope's logger: one that takes the
+        /// <see cref="ILogger"/> singleton alongside the scope's identity holder or an application context would log
+        /// without the session id.
+        /// </summary>
+        private static void ValidateSessionLogging(AssemblyScan scan, List<ConventionViolation> violations)
+        {
+            var scoped = scan.ServiceImplementations
+                .Where(s => s.Lifetime != ServiceLifetime.Singleton && null == s.ImplementationInstance)
+                .Select(s => s.ImplementationType)
+                .Distinct();
+
+            foreach (var type in scoped)
+                foreach (var constructor in type.GetConstructors())
+                {
+                    var parameters = constructor.GetParameters();
+                    var logger = parameters.FirstOrDefault(p => p.ParameterType == typeof(ILogger));
+                    if (null == logger) continue;
+
+                    var scope = parameters.FirstOrDefault(p => typeof(IAuthenticationStateProvider)
+                        .IsAssignableFrom(p.ParameterType) || typeof(IApplicationContext).IsAssignableFrom(p.ParameterType));
+                    if (null != scope) violations.Add(new ConventionViolation(type, $"constructor parameter {logger.Name}",
+                        $"takes the {nameof(ILogger)} singleton alongside {scope.ParameterType.Name} ({scope.Name}): log " +
+                        $"through its {nameof(IAuthenticationStateProvider.Logger)}, which adds the session id"));
+                }
+        }
+
         private static Type FindRemoteInterface(Type useCaseType, List<ConventionViolation> violations)
         {
             if (useCaseType.IsInterface)
@@ -568,6 +656,156 @@ namespace A5Soft.CARMA.Application.UnitTests
                 violations.Add(new ConventionViolation(interfaceType, "[Authorize]",
                     "is app scoped but requires only tenant scoped permissions, which no one holds outside a tenant " +
                     "(only an admin could invoke it)"));
+        }
+
+        // the members a display text entry may end with (longest first, so "ShortName" wins over "Name")
+        private static readonly string[] KnownResourceMembers = new[]
+        {
+            DisplayAttribute.NameMember, DisplayAttribute.ShortNameMember, DisplayAttribute.DescriptionMember,
+            DisplayAttribute.PromptMember, DisplayAttribute.EditHintMember, DisplayAttribute.NullValueMember,
+            ClassDescriptionAttribute.NameForNewMember, ClassDescriptionAttribute.NameForOldMember,
+            ClassDescriptionAttribute.HelpUriMember, UseCaseDescriptionAttribute.ButtonTitleMember,
+            UseCaseDescriptionAttribute.MenuTitleMember, UseCaseDescriptionAttribute.ConfirmationQuestionMember,
+            UseCaseDescriptionAttribute.BulkConfirmationQuestionMember, UseCaseDescriptionAttribute.SuccessMessageMember,
+            UseCaseDescriptionAttribute.HelpUriMember, MethodDescriptionAttribute.NameMember
+        }.Distinct().OrderByDescending(m => m.Length).ToArray();
+
+        /// <summary>
+        /// The domain metadata declarations of every type and enum of the scan (<see cref="DomainConventions"/>).
+        /// </summary>
+        private static void ValidateDomainMetadata(AssemblyScan scan, List<ConventionViolation> violations)
+        {
+            foreach (var type in scan.MetadataTypes)
+            {
+                try
+                {
+                    violations.AddRange(DomainConventions.ValidateType(type));
+                }
+                catch (Exception ex)    // an attribute throwing when instantiated, e.g. an empty key
+                {
+                    violations.Add(new ConventionViolation(type, string.Empty,
+                        $"has an invalid metadata attribute: {(ex.InnerException ?? ex).Message}"));
+                }
+            }
+
+            foreach (var type in scan.EnumTypes)
+            {
+                try
+                {
+                    violations.AddRange(DomainConventions.ValidateEnum(type));
+                }
+                catch (Exception ex)
+                {
+                    violations.Add(new ConventionViolation(type, string.Empty,
+                        $"has an invalid metadata attribute: {(ex.InnerException ?? ex).Message}"));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The resources of the display texts: every resource type the assembly declares is valid, and the texts every
+        /// key of the assembly requires exist in every culture. A culture with satellite resources must have every
+        /// entry translated; a culture without them is taken as the neutral language.
+        /// </summary>
+        private static void ValidateResources(Assembly assembly, AssemblyScan scan, IReadOnlyList<CultureInfo> cultures,
+            List<ConventionViolation> violations)
+        {
+            var declarations = assembly.GetCustomAttributes<DisplayResourcesAttribute>().ToList();
+            var configurationError = ResourceResolver.GetConfigurationError(assembly);
+            if (declarations.Count > 0 && null != configurationError)
+            {
+                violations.Add(new ConventionViolation(declarations[0].ResourceType, string.Empty, configurationError));
+                return;
+            }
+
+            var usages = GetKeyUsages(scan);
+            if (usages.Count < 1 || null != configurationError) return;   // a missing declaration: reported per type
+
+            foreach (var usage in usages)
+            {
+                foreach (var culture in cultures)
+                {
+                    foreach (var member in usage.Required.Where(m =>
+                        !ResourceResolver.IsDefined(assembly, usage.Key, m, culture)))
+                        violations.Add(new ConventionViolation(usage.Subject, usage.Path,
+                            $"resource {ResourceResolver.ComposeKey(usage.Key, member)} is missing in culture '{culture.Name}'"));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The keys declared by the types and enums of a scan, with the members each requires: Name and Description for
+        /// a property; Name for an enum value; NameForNew for a type, plus NameForOld for an entity type (one with an
+        /// identity); Name for a method; none for a use case (its texts depend on how the app uses it).
+        /// </summary>
+        private static List<KeyUsage> GetKeyUsages(AssemblyScan scan)
+        {
+            const BindingFlags declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly;
+            var propertyMembers = new[] { DisplayAttribute.NameMember, DisplayAttribute.DescriptionMember };
+            var enumMembers = new[] { DisplayAttribute.NameMember };
+            var methodMembers = new[] { MethodDescriptionAttribute.NameMember };
+            var result = new List<KeyUsage>();
+
+            foreach (var type in scan.EnumTypes)
+            {
+                foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Static))
+                {
+                    var display = field.GetCustomAttribute<DisplayAttribute>(false);
+                    if (null != display) result.Add(new KeyUsage(type, field.Name, display.Key, enumMembers));
+                }
+            }
+
+            foreach (var type in scan.MetadataTypes)
+            {
+                var classDescription = type.GetCustomAttribute<ClassDescriptionAttribute>(false);
+                if (null != classDescription) result.Add(new KeyUsage(type, string.Empty, classDescription.Key,
+                    IsEntity(type)
+                        ? new[] { ClassDescriptionAttribute.NameForNewMember, ClassDescriptionAttribute.NameForOldMember }
+                        : new[] { ClassDescriptionAttribute.NameForNewMember }));
+
+                var useCaseDescription = type.GetCustomAttribute<UseCaseDescriptionAttribute>(false);
+                if (null != useCaseDescription) result.Add(new KeyUsage(type, string.Empty, useCaseDescription.Key,
+                    Array.Empty<string>()));
+
+                foreach (var method in type.GetMethods(declared))
+                {
+                    var methodDescription = method.GetCustomAttribute<MethodDescriptionAttribute>(false);
+                    if (null != methodDescription) result.Add(new KeyUsage(type, method.Name, methodDescription.Key,
+                        methodMembers));
+                }
+
+                foreach (var property in type.GetProperties(declared))
+                {
+                    var display = property.GetCustomAttribute<DisplayAttribute>(false);
+                    if (null != display) result.Add(new KeyUsage(type, property.Name, display.Key, propertyMembers));
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Whether a type has an identity (implements <see cref="IDomainEntity{T}"/>), i.e. is not a singleton.
+        /// </summary>
+        private static bool IsEntity(Type type)
+            => type.GetInterfaces().Concat(type.IsInterface ? new[] { type } : Array.Empty<Type>())
+                .Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDomainEntity<>));
+
+
+        private sealed class KeyUsage
+        {
+            public KeyUsage(Type subject, string path, string key, IReadOnlyList<string> required)
+            {
+                Subject = subject;
+                Path = path;
+                Key = key;
+                Required = required;
+            }
+
+            public Type Subject { get; }
+            public string Path { get; }
+            public string Key { get; }
+            public IReadOnlyList<string> Required { get; }
         }
 
         /// <summary>

@@ -105,7 +105,8 @@ namespace A5Soft.CARMA.Application.Authorization.Sessions
 
             var ticketId = NewTicketId();
             var lifetime = secondFactorPending ? _configuration.SecondFactorLifetime : _configuration.SessionLifetime;
-            var session = new Session(ticketId, identity.UserId, string.IsNullOrWhiteSpace(tenantId) ? null : tenantId,
+            var session = new Session(ticketId, identity.SessionId == Guid.Empty ? Guid.NewGuid() : identity.SessionId,
+                identity.UserId, string.IsNullOrWhiteSpace(tenantId) ? null : tenantId,
                 tenantPlugins ?? Array.Empty<string>(), secondFactorPending, now, now + lifetime);
 
             Renew(session, identity, now, extend: false);
@@ -144,7 +145,8 @@ namespace A5Soft.CARMA.Application.Authorization.Sessions
 
 
         /// <summary>
-        /// Gives the session its identity with a new ticket: the identity's stamp, and a later expiry if it slides.
+        /// Gives the session its identity with a new ticket: the identity's stamp, and a later expiry if it slides;
+        /// and the session's id, which a fetched-again identity does not have.
         /// </summary>
         private void Renew(Session session, CarmaIdentity identity, DateTimeOffset now, bool extend = true)
         {
@@ -159,7 +161,7 @@ namespace A5Soft.CARMA.Application.Authorization.Sessions
                 identity.Stamp, now, session.ExpiresAt), now);
 
             session.Identity = identity.WithSession(ticket, session.TenantId, session.TenantPlugins,
-                session.SecondFactorPending);
+                session.SecondFactorPending).WithSessionId(session.SessionId);
         }
 
         private void Remove(Session session)
@@ -189,10 +191,12 @@ namespace A5Soft.CARMA.Application.Authorization.Sessions
             public int Version;
             public int CorrectedVersion;
 
-            public Session(string ticketId, string userId, string tenantId, IReadOnlyCollection<string> tenantPlugins,
-                bool secondFactorPending, DateTimeOffset startedAt, DateTimeOffset expiresAt)
+            public Session(string ticketId, Guid sessionId, string userId, string tenantId,
+                IReadOnlyCollection<string> tenantPlugins, bool secondFactorPending, DateTimeOffset startedAt,
+                DateTimeOffset expiresAt)
             {
                 TicketId = ticketId;
+                SessionId = sessionId;
                 UserId = userId;
                 TenantId = tenantId;
                 TenantPlugins = tenantPlugins;
@@ -202,6 +206,7 @@ namespace A5Soft.CARMA.Application.Authorization.Sessions
             }
 
             public string TicketId { get; }
+            public Guid SessionId { get; }
             public string UserId { get; }
             public string TenantId { get; }
             public IReadOnlyCollection<string> TenantPlugins { get; }

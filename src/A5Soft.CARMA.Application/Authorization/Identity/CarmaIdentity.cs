@@ -81,6 +81,7 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
             CanReadAuditTrace = source.CanReadAuditTrace;
             Permissions = source.Permissions;
             _permissions = source._permissions;
+            SessionId = source.SessionId;
             Ticket = source.Ticket;
             TenantId = source.TenantId;
             TenantPlugins = source.TenantPlugins;
@@ -139,6 +140,15 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
         #endregion
 
         #region Session state
+
+        /// <summary>
+        /// Gets the identifier of the session: created at login (the first factor) and kept for as long as the user
+        /// stays logged in, through the second factor, tenant switches, password and email changes and identity
+        /// refreshes; <see cref="Guid.Empty"/> for an anonymous identity. Every log entry of the session carries it
+        /// (<see cref="ILogger"/>); the session's login entry tells its user. Not a credential: it may be logged.
+        /// </summary>
+        [JsonProperty]
+        public Guid SessionId { get; private set; }
 
         /// <summary>Gets the ticket of the session; null for an anonymous identity or a local login.</summary>
         [JsonProperty]
@@ -235,6 +245,16 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
             return result;
         }
 
+        /// <summary>Gets a copy of the identity for the session given (<see cref="SessionId"/>).</summary>
+        internal CarmaIdentity WithSessionId(Guid sessionId)
+        {
+            if (sessionId == SessionId) return this;
+
+            var result = CloneChecked();
+            result.SessionId = sessionId;
+            return result;
+        }
+
         /// <summary>Gets a copy of the identity with another ticket of the same session.</summary>
         internal CarmaIdentity WithTicket(string ticket)
         {
@@ -286,6 +306,13 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
         }
 
         #endregion
+
+        /// <summary>
+        /// Gets the user as a log entry names it: the email; the user name if there is none; the user id if there is
+        /// neither.
+        /// </summary>
+        internal string LogName => !string.IsNullOrWhiteSpace(Email) ? Email
+            : !string.IsNullOrWhiteSpace(UserName) ? UserName : UserId;
 
         /// <summary>
         /// Creates an anonymous identity: the identity of a scope before login.

@@ -1,7 +1,6 @@
 ﻿using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
 using System;
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 
 namespace A5Soft.CARMA.Domain
 {
@@ -26,8 +25,6 @@ namespace A5Soft.CARMA.Domain
 
 
         /// <inheritdoc cref="IBindable.NotifyPropertyChangedEnabled" />
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public bool NotifyPropertyChangedEnabled
         {
@@ -46,8 +43,6 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <inheritdoc cref="IBindable.NotifyPropertyChangingEnabled" />
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public bool NotifyPropertyChangingEnabled
         {
@@ -66,8 +61,6 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <inheritdoc cref="IBindable.BindingMode" />
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public BindingMode BindingMode
         {

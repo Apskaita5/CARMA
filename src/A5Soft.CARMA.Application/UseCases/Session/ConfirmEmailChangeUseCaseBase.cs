@@ -53,6 +53,8 @@ namespace A5Soft.CARMA.Application.UseCases.Session
                 services.Lockout.RecordSuccess(key);
                 await services.Store.InvalidateUserAsync(userId, CancellationToken.None).ConfigureAwait(false);
 
+                await LogConfirmedAsync(services, userId).ConfigureAwait(false);
+
                 return true;
             });
         }
@@ -71,5 +73,24 @@ namespace A5Soft.CARMA.Application.UseCases.Session
         /// <param name="confirmation">the confirmation</param>
         /// <returns>the id of the user whose email is changed; null if the token is not valid</returns>
         protected abstract Task<string> DoConfirmAsync(TConfirmation confirmation);
+
+
+        /// <summary>
+        /// Logs the change (Info), with the user id, so that the user's sessions before and after it can be linked: the
+        /// old email if the scope belongs to the user (it still has it), the new one as the identity provider has it;
+        /// with the scope's session id if the scope belongs to the user.
+        /// </summary>
+        private async Task LogConfirmedAsync(IAuthenticationServices services, string userId)
+        {
+            var current = Context.Authentication.Identity;
+            var own = !current.IsAnonymous && current.UserId == userId;
+            var changed = await services.IdentityProvider.FetchAsync(userId, null, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            var message = $"User (id {userId}) has changed the email"
+                + (own ? $" from {current.Email}" : string.Empty) + $" to {changed?.Email}.";
+            if (own) Context.Logger.LogInfo(current.SessionId, message);
+            else Context.Logger.LogInfo(message);
+        }
     }
 }

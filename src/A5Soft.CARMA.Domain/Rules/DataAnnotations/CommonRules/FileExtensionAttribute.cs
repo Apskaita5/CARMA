@@ -8,7 +8,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
     /// An attribute that adds a file extension validation rule.
     /// </summary>
     [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
-    public class FileExtensionAttribute : PropertyValidationAttribute, IFileExtensionRuleMetadata
+    public class FileExtensionAttribute : PropertyValidationAttribute, IFileExtensionRuleMetadata, IConstraintSource
     {
         /// <summary>
         /// (allowed) file extension rule
@@ -26,5 +26,13 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
 
         /// <inheritdoc cref="IFileExtensionRuleMetadata.AllowedTypes"/>
         public FileType[] AllowedTypes { get; }
+
+
+        /// <inheritdoc cref="IConstraintSource.ApplyTo"/>
+        public void ApplyTo(PropertyConstraintsBuilder builder)
+        {
+            if (null == builder) throw new ArgumentNullException(nameof(builder));
+            builder.SetAllowedFileTypes(AllowedTypes);
+        }
     }
 }

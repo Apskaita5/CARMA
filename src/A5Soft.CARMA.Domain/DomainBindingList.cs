@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Linq;
 using A5Soft.CARMA.Domain.Internal;
@@ -134,8 +133,6 @@ namespace A5Soft.CARMA.Domain
         /// Gets a value indicating whether this list or any child item has been changed.
         /// </summary>
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public bool IsDirty
         {
@@ -157,8 +154,6 @@ namespace A5Soft.CARMA.Domain
         /// Returns true if any item has been added to the list or deleted from the list.
         /// </summary>
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool ContainsNewData {
             get
@@ -178,8 +173,6 @@ namespace A5Soft.CARMA.Domain
         /// (have no broken validation rules).
         /// </summary>
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool IsValid
         {
@@ -198,8 +191,6 @@ namespace A5Soft.CARMA.Domain
         /// Returns true if any child item has any warning level broken rules.
         /// </summary>
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool HasWarnings
         {
@@ -221,8 +212,6 @@ namespace A5Soft.CARMA.Domain
         /// Returns true if this list is both dirty and valid.
         /// </summary>
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool IsSavable
         {
@@ -285,8 +274,6 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Enables or disables INotifyPropertyChanged interface for the child instances.
         /// </summary>
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public bool NotifyPropertyChangedEnabled
         {
@@ -307,8 +294,6 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Enables or disables INotifyPropertyChanging interface for the child instances.
         /// </summary>
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public bool NotifyPropertyChangingEnabled
         {
@@ -338,8 +323,6 @@ namespace A5Soft.CARMA.Domain
         /// raised per range of changed properties, while for WPF binding schema an event per
         /// each property in range should be raised.
         /// </summary>
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public BindingMode BindingMode
         {
@@ -917,8 +900,6 @@ namespace A5Soft.CARMA.Domain
 
         /// <inheritdoc cref="IChild.Parent" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         [IgnorePropertyMetadata]
         public IDomainObject Parent
@@ -926,8 +907,6 @@ namespace A5Soft.CARMA.Domain
 
         /// <inheritdoc cref="ITrackState.IsChild" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public bool IsChild
             => _isChild;

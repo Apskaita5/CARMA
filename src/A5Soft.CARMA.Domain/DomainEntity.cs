@@ -1,6 +1,5 @@
 ﻿using System;
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
 using A5Soft.CARMA.Domain.Rules;
@@ -78,7 +77,6 @@ namespace A5Soft.CARMA.Domain
         /// </remarks>
         /// <returns>A value indicating if this object is new.</returns>
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
         [IgnorePropertyMetadata]
         public bool IsNew
             => null == Id;

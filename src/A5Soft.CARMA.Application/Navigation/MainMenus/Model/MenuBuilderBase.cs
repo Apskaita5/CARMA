@@ -9,7 +9,9 @@ namespace A5Soft.CARMA.Application.Navigation.MainMenus.Model
     /// </summary>
     /// <remarks>
     /// <para>A group has a key, unique within the menu, and a text key, the key of its label in the resources of the
-    /// part that creates it: two groups may share a label (e.g. Advanced), never a key.</para>
+    /// part that creates it (the entry <c>{text key}_MenuText</c>, see
+    /// <see cref="Domain.Metadata.IMetadataProvider.GetMenuText"/>): two groups may share a label (e.g. Advanced),
+    /// never a key.</para>
     /// <para>A use case item's title is the use case's menu title (its metadata).</para>
     /// </remarks>
     /// <typeparam name="TBuilder">the type of the builder</typeparam>

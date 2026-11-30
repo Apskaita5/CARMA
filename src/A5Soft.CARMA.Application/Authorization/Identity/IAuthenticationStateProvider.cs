@@ -24,6 +24,14 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
         CarmaIdentity Identity { get; }
 
         /// <summary>
+        /// Gets the logger of the scope: the app's <see cref="ILogger"/>, adding the session of the scope's identity
+        /// (<see cref="CarmaIdentity.SessionId"/>, read when an entry is logged) to every entry; plain logging while the
+        /// scope has no session (anonymous). Scoped and transient services log through it rather than through the
+        /// <see cref="ILogger"/> singleton. Never null.
+        /// </summary>
+        ILogger Logger { get; }
+
+        /// <summary>
         /// Sets the identity of the scope, once, when the scope starts: before anything reads the identity, the data
         /// portal connection or the tenant.
         /// </summary>
@@ -47,6 +55,8 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
 
         /// <summary>
         /// Replaces the identity with a refreshed one of the same session (user and tenant): called by the data portal.
+        /// The session id stays (<see cref="CarmaIdentity.SessionId"/>): a refreshed identity without one gets the
+        /// current one.
         /// Subscribers are notified, without waiting for them, unless only the ticket has changed.
         /// </summary>
         /// <param name="refreshed">the refreshed identity; its endpoint is taken from the current identity</param>

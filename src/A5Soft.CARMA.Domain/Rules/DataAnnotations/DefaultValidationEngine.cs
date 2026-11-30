@@ -1,5 +1,7 @@
 ﻿using A5Soft.CARMA.Domain.Metadata;
+using A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -14,6 +16,10 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
 
         private readonly EntityRulesMetadata _rulesMetadata;
         private readonly Dictionary<Type, IValidationRule> _rules;
+        private readonly Dictionary<string, List<(IRuleMetadata Metadata, IAllowedValuesRule Rule)>> _allowedValuesRules
+            = new Dictionary<string, List<(IRuleMetadata Metadata, IAllowedValuesRule Rule)>>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, IPropertyConstraints> _unboundConstraints
+            = new ConcurrentDictionary<string, IPropertyConstraints>(StringComparer.Ordinal);
 
         #endregion
 
@@ -26,6 +32,29 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
 
             _rulesMetadata = rulesMetadata ?? throw new ArgumentNullException(nameof(rulesMetadata));
             _rules = rulesMetadata.RequiredRules.ToDictionary(t => t, t => Resolve(t, resolveValidationRule));
+
+            // allowed values rules per property; the candidate type must fit the property (fail when built)
+            foreach (var property in EntityMetadata.Properties.Values)
+            {
+                foreach (var ruleMetadata in _rulesMetadata.GetRulesFor(property.Name))
+                {
+                    if (!_rules.TryGetValue(ruleMetadata.RuleType, out var rule)
+                        || !(rule is IAllowedValuesRule allowedValuesRule)) continue;
+
+                    var valueType = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+                    if (!allowedValuesRule.CandidateType.IsAssignableFrom(valueType))
+                        throw new InvalidOperationException($"Allowed values rule {rule.GetType().FullName} on " +
+                            $"{EntityMetadata.EntityType.FullName}.{property.Name} judges candidates of type " +
+                            $"{allowedValuesRule.CandidateType.FullName}, not {valueType.FullName}.");
+
+                    if (!_allowedValuesRules.TryGetValue(property.Name, out var list))
+                    {
+                        list = new List<(IRuleMetadata Metadata, IAllowedValuesRule Rule)>();
+                        _allowedValuesRules.Add(property.Name, list);
+                    }
+                    list.Add((ruleMetadata, allowedValuesRule));
+                }
+            }
         }
 
         #endregion
@@ -111,6 +140,58 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
             return _rulesMetadata.GetDependantPropertiesFor(propName).ToHashSet();
         }
 
+        /// <inheritdoc cref="IValidationEngine.GetPropertyConstraints(string)" />
+        public IPropertyConstraints GetPropertyConstraints(string propName)
+        {
+            EnsurePropertyIsValid(propName);
+            return _unboundConstraints.GetOrAdd(propName, p => BuildConstraints(null, p));
+        }
+
+        /// <inheritdoc cref="IValidationEngine.GetPropertyConstraints(object, string)" />
+        public IPropertyConstraints GetPropertyConstraints(object instance, string propName)
+        {
+            EnsureInstanceIsValid(instance);
+            EnsurePropertyIsValid(propName);
+            return BuildConstraints(instance, propName);
+        }
+
+
+        private IPropertyConstraints BuildConstraints(object instance, string propName)
+        {
+            var property = EntityMetadata.Properties[propName];
+
+            var limits = new PropertyConstraintsBuilder();
+            foreach (var ruleMetadata in _rulesMetadata.GetRulesFor(propName))
+            {
+                if (ruleMetadata.Severity != RuleSeverity.Error || !(ruleMetadata is IConstraintSource source)) continue;
+                if (!IsEnabled(instance, property, ruleMetadata)) continue;
+                source.ApplyTo(limits);
+            }
+
+            var candidateRules = new List<PropertyConstraints.CandidateRule>();
+            var dependOn = new HashSet<string>(StringComparer.Ordinal);
+            var hasAllowedValues = _allowedValuesRules.TryGetValue(propName, out var allowedValuesRules);
+            if (hasAllowedValues)
+            {
+                foreach (var (ruleMetadata, rule) in allowedValuesRules)
+                {
+                    dependOn.UnionWith(ruleMetadata.GetRelatedProperties());
+                    if (null == instance || !IsEnabled(instance, property, ruleMetadata)) continue;
+                    candidateRules.Add(new PropertyConstraints.CandidateRule(rule,
+                        new ValidationContext(instance, EntityMetadata, ruleMetadata, property)));
+                }
+                dependOn.Remove(propName);
+            }
+
+            return new PropertyConstraints(property, limits, null != instance, hasAllowedValues, candidateRules,
+                dependOn.ToList().AsReadOnly());
+        }
+
+        private bool IsEnabled(object instance, IPropertyMetadata property, IRuleMetadata ruleMetadata)
+        {
+            if (null == instance) return ruleMetadata.EnabledProperty.IsNullOrWhiteSpace();
+            return new ValidationContext(instance, EntityMetadata, ruleMetadata, property).IsEnabled();
+        }
 
         private IValidationRule Resolve(Type ruleType, Func<Type, IValidationRule> resolveValidationRule)
         {

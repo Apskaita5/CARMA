@@ -58,5 +58,23 @@ namespace A5Soft.CARMA.Domain.Rules
         /// <returns>a list of properties (their names) which validation depends
         /// on the value of the property specified</returns>
         HashSet<string> GetDependentPropertyNames(string propName);
+
+        /// <summary>
+        /// Gets the constraints of a property from its unconditional rules of Error severity (no instance): required,
+        /// length and value limits, file limits. Allowed values (choice list filtering) need an instance: without one,
+        /// every candidate is allowed (<see cref="IPropertyConstraints.HasAllowedValues"/> tells whether rules apply).
+        /// </summary>
+        /// <param name="propName">the property name</param>
+        IPropertyConstraints GetPropertyConstraints(string propName);
+
+        /// <summary>
+        /// Gets the constraints of a property for an entity instance: from its rules of Error severity enabled for the
+        /// instance, plus the allowed values of a choice list (lookups, enums incl. flags) by every allowed values rule
+        /// enabled for the instance. A snapshot: get new constraints when a property in
+        /// <see cref="IPropertyConstraints.AllowedValuesDependOn"/> changes.
+        /// </summary>
+        /// <param name="instance">the entity instance</param>
+        /// <param name="propName">the property name</param>
+        IPropertyConstraints GetPropertyConstraints(object instance, string propName);
     }
 }

@@ -40,8 +40,8 @@ namespace A5Soft.CARMA.Application.IoC.Plugins.Delivery
         /// <param name="cancellationToken">a token to cancel the download</param>
         /// <returns>the plugins, for <see cref="IoCManagerBase.LoadPlugins"/></returns>
         /// <exception cref="NotSupportedException">a plugin needs native libraries</exception>
-        /// <exception cref="InvalidOperationException">a file does not match its hash, a plugin's library is missing, or
-        /// it has no <see cref="Domain.IoC.PluginIdAttribute"/></exception>
+        /// <exception cref="InvalidOperationException">a file does not match its hash, a plugin's library or a part it
+        /// declares (<see cref="PluginPartAttribute"/>) is missing, or it has no <see cref="PluginIdAttribute"/></exception>
         public static async Task<IReadOnlyList<PluginAssembly>> DownloadAsync(HttpClient http, Func<Stream, Assembly> load,
             CancellationToken cancellationToken = default)
         {
@@ -59,6 +59,7 @@ namespace A5Soft.CARMA.Application.IoC.Plugins.Delivery
             foreach (var plugin in manifest.Plugins)
             {
                 Assembly library = null, ui = null;
+                var loaded = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var file in plugin.Files)
                 {
@@ -79,6 +80,7 @@ namespace A5Soft.CARMA.Application.IoC.Plugins.Delivery
                                 $"The loader returned no assembly for {file.Name} of plugin {plugin.Id}.");
                     }
 
+                    loaded[name] = assembly;
                     if (string.Equals(file.Name, plugin.Library, StringComparison.OrdinalIgnoreCase)) library = assembly;
                     else if (string.Equals(file.Name, plugin.UiLibrary, StringComparison.OrdinalIgnoreCase)) ui = assembly;
                 }
@@ -86,7 +88,16 @@ namespace A5Soft.CARMA.Application.IoC.Plugins.Delivery
                 if (null == library) throw new InvalidOperationException(
                     $"The server's manifest does not list the library of plugin {plugin.Id}.");
 
-                result.Add(new PluginAssembly(library, "plugins/" + plugin.Id, ui));
+                // the parts as the library declares them, among the plugin's files
+                var parts = new List<Assembly>();
+                foreach (var partName in PluginAssembly.GetPartNames(library))
+                {
+                    if (!loaded.TryGetValue(partName, out var part)) throw new InvalidOperationException(
+                        $"The server's manifest does not list part {partName} of plugin {plugin.Id}.");
+                    parts.Add(part);
+                }
+
+                result.Add(new PluginAssembly(library, "plugins/" + plugin.Id, ui, parts));
             }
 
             return result;

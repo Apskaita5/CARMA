@@ -14,8 +14,4 @@
     <DocumentationFile>C:\D\My Documents\My Projects\A5Soft\CARMA\src\A5Soft.CARMA.Domain\A5Soft.CARMA.Domain.xml</DocumentationFile>
   </PropertyGroup>
 
-  <ItemGroup>
-    <PackageReference Include="System.ComponentModel.Annotations" Version="5.0.0" />
-  </ItemGroup>
-
 </Project>

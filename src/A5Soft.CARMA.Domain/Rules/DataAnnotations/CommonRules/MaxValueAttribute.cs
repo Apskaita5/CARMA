@@ -7,7 +7,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
     /// An attribute that adds a max value validation rule.
     /// </summary>
     [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
-    public class MaxValueAttribute : PropertyValidationAttribute, IValueRangePropertyRuleMetadata
+    public class MaxValueAttribute : PropertyValidationAttribute, IValueRangePropertyRuleMetadata, IConstraintSource
     {
         private int _significantDigits = 2;
 
@@ -43,6 +43,14 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
                     "Significant digits must be between 0 and 15.");
                 _significantDigits = value;
             }
+        }
+
+
+        /// <inheritdoc cref="IConstraintSource.ApplyTo"/>
+        public void ApplyTo(PropertyConstraintsBuilder builder)
+        {
+            if (null == builder) throw new ArgumentNullException(nameof(builder));
+            builder.SetMaxValue(ValueLimit);
         }
     }
 }

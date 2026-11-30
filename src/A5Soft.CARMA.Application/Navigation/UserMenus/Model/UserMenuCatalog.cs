@@ -169,7 +169,7 @@ namespace A5Soft.CARMA.Application.Navigation.UserMenus.Model
                     continue;
                 }
 
-                if (null != item.PluginId && item.UseCaseType.Assembly != accepted.First(p => p.Id == item.PluginId).Assembly)
+                if (null != item.PluginId && !accepted.First(p => p.Id == item.PluginId).Owns(item.UseCaseType.Assembly))
                 {
                     Refuse("a plugin adds user menu items with its own use cases only");
                     continue;

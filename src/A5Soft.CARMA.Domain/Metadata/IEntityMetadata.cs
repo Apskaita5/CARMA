@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 
 namespace A5Soft.CARMA.Domain.Metadata
@@ -14,7 +15,11 @@ namespace A5Soft.CARMA.Domain.Metadata
     /// 5) (Contextual) menu item for deleting an entity or a tooltip for a button (in all types of interfaces).
     /// Paras 4 and 5 are actually actions (use cases), therefore not a part of entity metadata.
     /// While creating a new instance (para 3) of an entity usually is not a use case
-    /// (does not require specific actions except for invoking constructor).</remarks>
+    /// (does not require specific actions except for invoking constructor).
+    /// <para>Conventions: a type shown to a user carries <see cref="DataAnnotations.ClassDescriptionAttribute"/> with a
+    /// resource key (its assembly declares <see cref="DataAnnotations.DisplayResourcesAttribute"/>); building the
+    /// metadata checks the declarations of the type and its properties (<see cref="UnitTests.DomainConventions.ValidateType"/>)
+    /// and throws if they breach the conventions.</para></remarks>
     public interface IEntityMetadata
     {
         /// <summary>
@@ -28,14 +33,21 @@ namespace A5Soft.CARMA.Domain.Metadata
         ReadOnlyDictionary<string, IPropertyMetadata> Properties { get; }
 
         /// <summary>
-        /// Gets an array of all the property names.
+        /// Gets all the property names, ordered by display order (<see cref="IPropertyMetadata.GetDisplayOrder"/>),
+        /// then by declaration.
         /// </summary>
-        string[] PropertyNames { get; }
+        IReadOnlyList<string> PropertyNames { get; }
 
         /// <summary>
         /// Gets a collection of metadata descriptions for entity methods.
         /// </summary>
         ReadOnlyDictionary<string, IMethodMetadata> Methods { get; }
+
+        /// <summary>
+        /// Gets how a lookup is displayed in a choice control; null unless the entity type is a lookup
+        /// (<see cref="ILookup{T}"/>).
+        /// </summary>
+        ILookupDisplayMetadata LookupDisplay { get; }
 
 
         /// <summary>

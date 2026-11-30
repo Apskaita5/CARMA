@@ -7,7 +7,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
     /// An attribute that adds a max string length validation rule.
     /// </summary>
     [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
-    public class MaxLengthAttribute : PropertyValidationAttribute, IStringLengthRuleMetadata
+    public class MaxLengthAttribute : PropertyValidationAttribute, IStringLengthRuleMetadata, IConstraintSource
     {
         /// <summary>
         ///  max string length rule
@@ -26,5 +26,13 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
 
         /// <inheritdoc cref="IStringLengthRuleMetadata.LengthLimit"/>
         public int LengthLimit { get; }
+
+
+        /// <inheritdoc cref="IConstraintSource.ApplyTo"/>
+        public void ApplyTo(PropertyConstraintsBuilder builder)
+        {
+            if (null == builder) throw new ArgumentNullException(nameof(builder));
+            builder.SetMaxLength(LengthLimit);
+        }
     }
 }

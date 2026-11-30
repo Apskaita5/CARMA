@@ -7,7 +7,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
     /// An attribute that adds a max file size validation rule.
     /// </summary>
     [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
-    public class MaxFileSizeAttribute : PropertyValidationAttribute, IMaxFileSizeRuleMetadata
+    public class MaxFileSizeAttribute : PropertyValidationAttribute, IMaxFileSizeRuleMetadata, IConstraintSource
     {
         /// <summary>
         /// Max file size rule.
@@ -26,5 +26,13 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
 
         /// <inheritdoc cref="IMaxFileSizeRuleMetadata.MaxSizeMB"/>
         public int MaxSizeMB { get; }
+
+
+        /// <inheritdoc cref="IConstraintSource.ApplyTo"/>
+        public void ApplyTo(PropertyConstraintsBuilder builder)
+        {
+            if (null == builder) throw new ArgumentNullException(nameof(builder));
+            builder.SetMaxFileSizeMB(MaxSizeMB);
+        }
     }
 }

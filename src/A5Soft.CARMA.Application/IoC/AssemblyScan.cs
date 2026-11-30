@@ -7,6 +7,7 @@ using A5Soft.CARMA.Application.Authorization;
 using A5Soft.CARMA.Application.Authorization.Identity;
 using A5Soft.CARMA.Application.DataPortal.Protocol;
 using A5Soft.CARMA.Application.HealthChecks;
+using A5Soft.CARMA.Application.IoC.Plugins;
 using A5Soft.CARMA.Application.Navigation;
 using A5Soft.CARMA.Application.Navigation.Actions.Model;
 using A5Soft.CARMA.Application.Navigation.Forms;
@@ -14,6 +15,7 @@ using A5Soft.CARMA.Application.Navigation.UserMenus;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Events;
 using A5Soft.CARMA.Domain.IoC;
+using A5Soft.CARMA.Domain.UnitTests;
 
 namespace A5Soft.CARMA.Application.IoC
 {
@@ -21,7 +23,8 @@ namespace A5Soft.CARMA.Application.IoC
     /// What the framework looks for in an assembly, found in a single pass over its types and kept for
     /// the life of the assembly: service implementations, associated health checks, and external services (for DI),
     /// remote service interfaces (for the data portal), lookup types (for the generic lookup allowlist),
-    /// configuration types (for the app configuration) and unmanaged assemblies (for loading).
+    /// configuration types (for the app configuration), unmanaged assemblies (for loading) and the types subject to the
+    /// domain metadata conventions (for <see cref="UnitTests.CarmaConventions"/>).
     /// </summary>
     /// <remarks>
     /// <para>One scan serves <see cref="IoCManagerBase"/>, the app configuration and
@@ -33,6 +36,8 @@ namespace A5Soft.CARMA.Application.IoC
     internal sealed class AssemblyScan
     {
         private static readonly ConditionalWeakTable<Assembly, AssemblyScan> Cache
+            = new ConditionalWeakTable<Assembly, AssemblyScan>();
+        private static readonly ConditionalWeakTable<Assembly, AssemblyScan> PluginCache
             = new ConditionalWeakTable<Assembly, AssemblyScan>();
 
 
@@ -62,12 +67,19 @@ namespace A5Soft.CARMA.Application.IoC
             var useCaseInterfaces = new List<Type>();
             var describedTypes = new List<Type>();
             var queryResultItemTypes = new List<Type>();
+            var metadataTypes = new List<Type>();
+            var enumTypes = new List<Type>();
             IAssemblyDependencies dependencies = null;
 
             foreach (var type in types)
             {
                 if (type.IsInterface && (type.IsDefined(typeof(UseCaseAttribute), false)
                     || type.IsDefined(typeof(LocalUseCaseAttribute), false))) useCaseInterfaces.Add(type);
+
+                // domain metadata declarations (incl. abstract classes and interfaces, which declare inherited ones)
+                if (type.IsEnum) enumTypes.Add(type);
+                else if ((type.IsClass || type.IsInterface) && !type.ContainsGenericParameters
+                    && DomainConventions.IsMetadataRelevant(type)) metadataTypes.Add(type);
 
                 if (!type.IsClass || type.IsAbstract || type.ContainsGenericParameters) continue;
 
@@ -88,7 +100,8 @@ namespace A5Soft.CARMA.Application.IoC
                 if (DescribesEntity(type)) describedTypes.Add(type);
                 if (typeof(QueryResultItemBase).IsAssignableFrom(type)) queryResultItemTypes.Add(type);
 
-                if (forAssembly && typeof(IAssemblyDependencies).IsAssignableFrom(type))
+                // the framework's own merge of a plugin's dependencies is not a declaration
+                if (forAssembly && typeof(IAssemblyDependencies).IsAssignableFrom(type) && type != typeof(MergedDependencies))
                 {
                     if (null != dependencies) throw new InvalidOperationException(
                         $"Asssembly {source} defines more than one IAssemblyDependencies implementation" +
@@ -113,8 +126,50 @@ namespace A5Soft.CARMA.Application.IoC
             UseCaseInterfaces = useCaseInterfaces;
             DescribedTypes = describedTypes;
             QueryResultItemTypes = queryResultItemTypes;
+            MetadataTypes = metadataTypes;
+            EnumTypes = enumTypes;
         }
 
+        /// <summary>
+        /// Merges the scans of several assemblies into one: a plugin's library and its parts
+        /// (<see cref="PluginPartAttribute"/>), scanned as one plugin.
+        /// </summary>
+        /// <param name="source">the source of the merged scan: the library's</param>
+        /// <param name="scans">the scans to merge, the library's first</param>
+        /// <exception cref="InvalidOperationException">two of the assemblies have types of the same wire name, or
+        /// implement the same remote service</exception>
+        private AssemblyScan(string source, IReadOnlyList<AssemblyScan> scans)
+        {
+            Source = source;
+
+            ServiceImplementations = scans.SelectMany(s => s.ServiceImplementations).ToList();
+            HealthChecks = scans.SelectMany(s => s.HealthChecks).ToList();
+            Configurations = scans.SelectMany(s => s.Configurations).ToList();
+            PermissionTypes = scans.SelectMany(s => s.PermissionTypes).ToList();
+            IdentityTypes = scans.SelectMany(s => s.IdentityTypes).ToList();
+            PluginMenuTypes = scans.SelectMany(s => s.PluginMenuTypes).ToList();
+            FormTypes = scans.SelectMany(s => s.FormTypes).ToList();
+            ActionDeclarationTypes = scans.SelectMany(s => s.ActionDeclarationTypes).ToList();
+            UserMenuDefinitionTypes = scans.SelectMany(s => s.UserMenuDefinitionTypes).ToList();
+            AppEventTypes = scans.SelectMany(s => s.AppEventTypes).ToList();
+            UseCaseInterfaces = scans.SelectMany(s => s.UseCaseInterfaces).ToList();
+            DescribedTypes = scans.SelectMany(s => s.DescribedTypes).ToList();
+            QueryResultItemTypes = scans.SelectMany(s => s.QueryResultItemTypes).ToList();
+            MetadataTypes = scans.SelectMany(s => s.MetadataTypes).ToList();
+            EnumTypes = scans.SelectMany(s => s.EnumTypes).ToList();
+
+            RemoteServices = MergeNames(scans, s => s.RemoteServices, "remote service");
+            TrustedWireTypes = MergeNames(scans, s => s.TrustedWireTypes, "wire type");
+
+            var dependencies = scans.Select(s => s.ExternalDependencies)
+                .Where(d => null != d)
+                .ToList();
+            ExternalDependencies = dependencies.Count < 2 ? dependencies.FirstOrDefault()
+                : new MergedDependencies(dependencies);
+        }
+
+
+        #region Properties
 
         /// <summary>Gets a description of what was scanned, for messages.</summary>
         public string Source { get; }
@@ -184,6 +239,18 @@ namespace A5Soft.CARMA.Application.IoC
         /// </summary>
         public IReadOnlyList<Type> QueryResultItemTypes { get; }
 
+        /// <summary>
+        /// Gets the closed classes and interfaces (abstract ones included) subject to the domain metadata conventions
+        /// (<see cref="DomainConventions.IsMetadataRelevant"/>): domain objects, query results and types carrying
+        /// metadata attributes.
+        /// </summary>
+        public IReadOnlyList<Type> MetadataTypes { get; }
+
+        /// <summary>
+        /// Gets the enum types.
+        /// </summary>
+        public IReadOnlyList<Type> EnumTypes { get; }
+
         /// <summary>Gets the project assembly dependencies if declared by a <see cref="IAssemblyDependencies"/> implementation.</summary>
         public IAssemblyDependencies ExternalDependencies { get; }
 
@@ -202,25 +269,9 @@ namespace A5Soft.CARMA.Application.IoC
         /// </summary>
         public IReadOnlyDictionary<string, Type> TrustedWireTypes { get; }
 
+        #endregion
 
-        /// <summary>
-        /// Gets the scan of an assembly, scanning it on first use.
-        /// </summary>
-        /// <exception cref="InvalidOperationException">some types of the assembly cannot be loaded, e.g. a
-        /// dependency is missing; the message lists the loader errors</exception>
-        public static AssemblyScan Of(Assembly assembly)
-        {
-            if (null == assembly) throw new ArgumentNullException(nameof(assembly));
-
-            return Cache.GetValue(assembly, a => new AssemblyScan(a.FullName, GetTypes(a), true));
-        }
-
-        /// <summary>
-        /// Scans the types given, as if they were an assembly; not cached. For tests.
-        /// </summary>
-        internal static AssemblyScan Of(IEnumerable<Type> types, string source = "types")
-            => new AssemblyScan(source, types ?? throw new ArgumentNullException(nameof(types)), false);
-
+        #region Public IoC Build Methods
 
         /// <summary>
         /// Gets the services found, for the build configuration given: the default implementations, 
@@ -256,6 +307,74 @@ namespace A5Soft.CARMA.Application.IoC
         public IEnumerable<ApplicationServiceInfo> GetConfigurations(BuildConfiguration forBuildConfiguration)
             => Configurations.Where(t => t.ForBuildConfiguration.Serves(forBuildConfiguration));
 
+        #endregion
+
+        #region Factory Methods
+
+        /// <summary>
+        /// Gets the scan of an assembly, scanning it on first use.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">some types of the assembly cannot be loaded, e.g. a
+        /// dependency is missing; the message lists the loader errors</exception>
+        public static AssemblyScan Of(Assembly assembly)
+        {
+            if (null == assembly) throw new ArgumentNullException(nameof(assembly));
+
+            return Cache.GetValue(assembly, a => new AssemblyScan(a.FullName, GetTypes(a), true));
+        }
+
+        /// <summary>
+        /// Gets the scan of a plugin: its library and its parts (<see cref="PluginAssembly.Parts"/>) as one, under the
+        /// library's name (<see cref="Source"/>); the library's own scan if it has no parts. The UI companion is scanned
+        /// on its own.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">some types cannot be loaded; or two of the assemblies have
+        /// types of the same wire name, or implement the same remote service</exception>
+        public static AssemblyScan Of(PluginAssembly plugin)
+        {
+            if (null == plugin) throw new ArgumentNullException(nameof(plugin));
+            if (plugin.Parts.Count < 1) return Of(plugin.Assembly);
+
+            return PluginCache.GetValue(plugin.Assembly, a => new AssemblyScan(a.FullName,
+                plugin.Assemblies.Select(Of).ToList()));
+        }
+
+        /// <summary>
+        /// Scans the types given, as if they were an assembly; not cached. For tests.
+        /// </summary>
+        internal static AssemblyScan Of(IEnumerable<Type> types, string source = "types")
+            => new AssemblyScan(source, types ?? throw new ArgumentNullException(nameof(types)), false);
+
+        #endregion
+
+        #region Helper Methods
+
+        /// <summary>
+        /// Gets the entity type T of a class deriving from <see cref="LookupBase{T}"/>; null for any other type.
+        /// </summary>
+        internal static Type GetLookupEntityType(Type type)
+        {
+            for (var current = type; null != current && current != typeof(object); current = current.BaseType)
+            {
+                if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(LookupBase<>))
+                    return current.GetGenericArguments()[0];
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether a type derives from <see cref="DomainObject{T}"/> (entities included).
+        /// </summary>
+        private static bool IsDomainObject(Type type)
+        {
+            for (var current = type?.BaseType; null != current && current != typeof(object); current = current.BaseType)
+            {
+                if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(DomainObject<>)) return true;
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// Gets whether a type derives from one of the generic bases that describe an entity to the user.
@@ -272,21 +391,6 @@ namespace A5Soft.CARMA.Application.IoC
 
             return false;
         }
-
-        /// <summary>
-        /// Gets the entity type T of a class deriving from <see cref="LookupBase{T}"/>; null for any other type.
-        /// </summary>
-        internal static Type GetLookupEntityType(Type type)
-        {
-            for (var current = type; null != current && current != typeof(object); current = current.BaseType)
-            {
-                if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(LookupBase<>))
-                    return current.GetGenericArguments()[0];
-            }
-
-            return null;
-        }
-
 
         private void ProcessDefaultServiceImplementation(Type type,
             List<ApplicationServiceInfo> serviceImplementations, Dictionary<string, Type> remoteServices,
@@ -309,21 +413,8 @@ namespace A5Soft.CARMA.Application.IoC
             if (null == healthCheckAttr) return;
 
             healthChecks.Add(new ApplicationServiceInfo(typeof(IHealthCheck),
-                healthCheckAttr.HealthCheckType, ServiceLifetime.Singleton, 
+                healthCheckAttr.HealthCheckType, ServiceLifetime.Singleton,
                 true, serviceInfo.ForBuildConfiguration));
-        }
-
-        /// <summary>
-        /// Gets a value indicating whether a type derives from <see cref="DomainObject{T}"/> (entities included).
-        /// </summary>
-        internal static bool IsDomainObject(Type type)
-        {
-            for (var current = type?.BaseType; null != current && current != typeof(object); current = current.BaseType)
-            {
-                if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(DomainObject<>)) return true;
-            }
-
-            return false;
         }
 
         private static void ProcessLookup(Type type, Dictionary<string, Type> trustedWireTypes)
@@ -354,7 +445,6 @@ namespace A5Soft.CARMA.Application.IoC
             into.Add(name, type);
         }
 
-
         private void ProcessConfiguration(Type type, List<ApplicationServiceInfo> configurations)
         {
             if (type.BaseType != typeof(ConfigurationBase)) return;
@@ -372,6 +462,22 @@ namespace A5Soft.CARMA.Application.IoC
 
             configurations.Add(new ApplicationServiceInfo(configuration.InterfaceType, type,
                 ServiceLifetime.Singleton, false, configuration.ForBuildConfiguration));
+        }
+
+        private static IReadOnlyDictionary<string, Type> MergeNames(IEnumerable<AssemblyScan> scans,
+            Func<AssemblyScan, IReadOnlyDictionary<string, Type>> names, string what)
+        {
+            var result = new Dictionary<string, Type>(StringComparer.Ordinal);
+            foreach (var scan in scans)
+                foreach (var pair in names(scan))
+                {
+                    if (!result.TryGetValue(pair.Key, out var existing)) result.Add(pair.Key, pair.Value);
+                    else if (existing != pair.Value) throw new InvalidOperationException(
+                        $"{pair.Value.AssemblyQualifiedName} has the same {what} name as {existing.AssemblyQualifiedName}" +
+                        ", so the data portal cannot tell them apart.");
+                }
+
+            return result;
         }
 
         private IAssemblyDependencies GetAssemblyDependencies(Type type)
@@ -401,5 +507,24 @@ namespace A5Soft.CARMA.Application.IoC
                     string.Join("; ", errors), ex);
             }
         }
+
+
+        /// <summary>The dependencies of several assemblies, declared one per assembly, as one.</summary>
+        private sealed class MergedDependencies : IAssemblyDependencies
+        {
+            internal MergedDependencies(IReadOnlyList<IAssemblyDependencies> dependencies)
+            {
+                ExternalServices = dependencies.SelectMany(d => d.ExternalServices
+                    ?? (IEnumerable<ExternalServiceDescriptor>)Array.Empty<ExternalServiceDescriptor>()).ToList();
+                UnmanagedAssemblies = dependencies.SelectMany(d => d.UnmanagedAssemblies
+                    ?? (IEnumerable<UnmanagedAssemblyDescriptor>)Array.Empty<UnmanagedAssemblyDescriptor>()).ToList();
+            }
+
+            public IReadOnlyCollection<ExternalServiceDescriptor> ExternalServices { get; }
+
+            public IReadOnlyCollection<UnmanagedAssemblyDescriptor> UnmanagedAssemblies { get; }
+        }
+
+        #endregion
     }
 }

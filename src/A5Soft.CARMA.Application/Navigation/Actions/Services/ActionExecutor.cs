@@ -45,21 +45,27 @@ namespace A5Soft.CARMA.Application.Navigation.Actions.Services
         private readonly IChangeHub _hub;
         private readonly IMetadataProvider _metadata;
         private readonly IExceptionFactory _exceptions;
-        private readonly ILogger _logger;
+        private readonly IAuthenticationStateProvider _authentication;
 
 
         /// <summary>
         /// Creates the executor of a scope.
         /// </summary>
+        /// <param name="services">the scope's services, to resolve the use cases</param>
+        /// <param name="forms">the form resolver, for the navigations</param>
+        /// <param name="hub">the scope's change hub, to publish the changes</param>
+        /// <param name="metadata">the metadata provider, for the texts</param>
+        /// <param name="exceptions">the app's exception factory</param>
+        /// <param name="authentication">the scope's identity holder, whose logger carries the session id</param>
         public ActionExecutor(IServiceProvider services, IFormResolver forms, IChangeHub hub, IMetadataProvider metadata,
-            IExceptionFactory exceptions, ILogger logger = null)
+            IExceptionFactory exceptions, IAuthenticationStateProvider authentication)
         {
             _services = services ?? throw new ArgumentNullException(nameof(services));
             _forms = forms ?? throw new ArgumentNullException(nameof(forms));
             _hub = hub ?? throw new ArgumentNullException(nameof(hub));
             _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
             _exceptions = exceptions ?? throw new ArgumentNullException(nameof(exceptions));
-            _logger = logger;
+            _authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
         }
 
 
@@ -188,7 +194,7 @@ namespace A5Soft.CARMA.Application.Navigation.Actions.Services
             }
             catch (Exception ex)
             {
-                _logger?.LogError(ex);
+                _authentication.Logger.LogError(ex);
                 outcome.WithViewError(ex.MarkLogged());
             }
 
@@ -243,7 +249,7 @@ namespace A5Soft.CARMA.Application.Navigation.Actions.Services
             if (!exception.IsLogged() || null == correlationId)
             {
                 correlationId = correlationId ?? Guid.NewGuid().ToString("N");
-                _logger?.LogError($"An action has failed, correlation id {correlationId}.", exception);
+                _authentication.Logger.LogError($"An action has failed, correlation id {correlationId}.", exception);
                 exception.MarkLogged(correlationId);
             }
 
@@ -254,7 +260,7 @@ namespace A5Soft.CARMA.Application.Navigation.Actions.Services
             }
             catch (Exception ex)
             {
-                _logger?.LogError(ex);
+                _authentication.Logger.LogError(ex);
             }
 
             return ActionOutcome.Failed(target, description, ActionFailure.InternalError, exception, Prefixed(text),

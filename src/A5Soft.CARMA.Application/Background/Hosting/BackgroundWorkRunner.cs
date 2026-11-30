@@ -30,6 +30,9 @@ namespace A5Soft.CARMA.Application.Background.Hosting
     /// a plugin's handler or job for a
     /// tenant no longer assigned the plugin is skipped; a handler, job or event type no longer registered (a plugin
     /// removed, a key changed) fails the work item.</para>
+    /// <para>Every run is a session of its own (<see cref="CarmaIdentity.SessionId"/>), logged when it starts with the
+    /// work and the identity it runs with; a handler that runs as the publishing user continues the publisher's
+    /// session (<see cref="EventEnvelope.SessionId"/>). Everything the run logs carries the session id.</para>
     /// <para>Logging: a failure not logged yet (by a use case the work called) is logged as a warning if transient,
     /// otherwise as an error, with the work item's correlation id; business exceptions included, as nobody sees them
     /// in the background. A work item abandoned is logged once more as critical, without the stack trace.</para>
@@ -43,7 +46,6 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         private readonly IIdentityProvider _identities;
         private readonly TenantServiceMap _tenantServices;
         private readonly IBackgroundScheduler _scheduler;
-        private readonly ILogger _logger;
         private readonly ITenantPluginProvider _tenantPlugins;
         private readonly ITenantDirectory _tenants;
 
@@ -55,7 +57,6 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         /// <param name="registry">the event types, handlers and cron jobs</param>
         /// <param name="authentication">the scope's identity holder</param>
         /// <param name="tenantServices">the tenant service map, to check a tenant's plugins</param>
-        /// <param name="logger">the logger</param>
         /// <param name="identities">the app's identity provider; null in a build without one (then a work item that
         /// runs fails, logged as critical)</param>
         /// <param name="scheduler">the background work provider, to enqueue the runs for the tenants; null in a build
@@ -66,7 +67,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         /// identity provider) still passes a container's validation of every registration (e.g. the
         /// <c>ValidateOnBuild</c> of the generic host in development).</remarks>
         public BackgroundWorkRunner(IServiceProvider services, BackgroundWorkRegistry registry,
-            IAuthenticationStateProvider authentication, TenantServiceMap tenantServices, ILogger logger,
+            IAuthenticationStateProvider authentication, TenantServiceMap tenantServices,
             IIdentityProvider identities = null, IBackgroundScheduler scheduler = null,
             ITenantPluginProvider tenantPlugins = null, ITenantDirectory tenants = null)
         {
@@ -74,13 +75,17 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             _registry = registry ?? throw new ArgumentNullException(nameof(registry));
             _authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
             _tenantServices = tenantServices ?? throw new ArgumentNullException(nameof(tenantServices));
-            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _identities = identities;
             _scheduler = scheduler;
-            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _tenantPlugins = tenantPlugins;
             _tenants = tenants;
         }
+
+
+        /// <summary>
+        /// Gets the scope's logger: with the run's session once its identity is set.
+        /// </summary>
+        private ILogger Logger => _authentication.Logger;
 
 
         /// <inheritdoc />
@@ -110,14 +115,16 @@ namespace A5Soft.CARMA.Application.Background.Hosting
                     userId = envelope.UserId;
                 }
 
-                var identity = await CreateIdentityAsync(userId, handler.AsAdmin, envelope.TenantId, cancellationToken)
+                var identity = await CreateIdentityAsync(userId, handler.AsAdmin, envelope.TenantId,
+                    handler.RunsAsPublishingUser ? envelope.SessionId : Guid.Empty, cancellationToken)
                     .ConfigureAwait(false);
                 if (null == identity) return Abandon(description, envelope.CorrelationId,
                     $"user {envelope.UserId} may no longer log in (disabled, deleted or removed from the tenant)");
 
                 if (!IsAssigned(handler.PluginId, identity, description)) return WorkResult.Succeeded;
 
-                await _authentication.InitializeAsync(identity, true, cancellationToken).ConfigureAwait(false);
+                await StartSessionAsync(identity, description, cancellationToken)
+                    .ConfigureAwait(false);
 
                 var appEvent = AppEventSerializer.Deserialize(envelope.Payload, eventType);
                 work = (IBackgroundWork)Resolve(handler.HandlerType);
@@ -148,12 +155,13 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             IBackgroundWork work = null;
             try
             {
-                var identity = await CreateIdentityAsync(null, false, run.TenantId, cancellationToken)
+                var identity = await CreateIdentityAsync(null, false, run.TenantId, Guid.Empty, cancellationToken)
                     .ConfigureAwait(false);
 
                 if (!IsAssigned(job.PluginId, identity, description)) return WorkResult.Succeeded;
 
-                await _authentication.InitializeAsync(identity, true, cancellationToken).ConfigureAwait(false);
+                await StartSessionAsync(identity, description, cancellationToken)
+                    .ConfigureAwait(false);
 
                 work = (IBackgroundWork)Resolve(job.JobType);
 
@@ -197,7 +205,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogCritical($"The background work provider has failed to take {tenantRun}, correlation id " +
+                    Logger.LogCritical($"The background work provider has failed to take {tenantRun}, correlation id " +
                         $"{run.CorrelationId}: the tenant misses this run, work item: {tenantRun.ToWire()}", ex);
                 }
             }
@@ -211,10 +219,11 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         /// <param name="userId">the user to run as; null for the system identity</param>
         /// <param name="asAdmin">whether to upgrade the user's identity to an administrator</param>
         /// <param name="tenantId">the tenant; null for none</param>
+        /// <param name="sessionId">the session to continue (the publisher's); <see cref="Guid.Empty"/> for a new one</param>
         /// <param name="cancellationToken">a token to cancel the operation</param>
         /// <returns>the identity; null if the user may no longer log in</returns>
         private async Task<CarmaIdentity> CreateIdentityAsync(string userId, bool asAdmin, string tenantId,
-            CancellationToken cancellationToken)
+            Guid sessionId, CancellationToken cancellationToken)
         {
             if (null == _identities) throw new InvalidOperationException(
                 $"Background work runs with an identity from the app's {nameof(IIdentityProvider)}, and this build " +
@@ -239,6 +248,8 @@ namespace A5Soft.CARMA.Application.Background.Hosting
                 if (asAdmin) identity = identity.AsAdmin();
             }
 
+            identity = identity.WithSessionId(sessionId == Guid.Empty ? Guid.NewGuid() : sessionId);
+
             if (string.IsNullOrWhiteSpace(tenantId)) return identity;
 
             var assigned = null == _tenantPlugins
@@ -250,6 +261,22 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         }
 
         /// <summary>
+        /// Makes the identity the scope's and logs the start of the run's session (Info), naming the identity: the
+        /// system identity, or the user (<see cref="CarmaIdentity.Email"/>; the user name if there is none; the user id
+        /// if there is neither), elevated or not.
+        /// </summary>
+        private async Task StartSessionAsync(CarmaIdentity identity, string description,
+            CancellationToken cancellationToken)
+        {
+            await _authentication.InitializeAsync(identity, true, cancellationToken)
+                .ConfigureAwait(false);
+
+            var runsAs = identity.IsSystem ? "the system identity"
+                : $"user {identity.LogName} (id {identity.UserId}){(identity.IsElevated ? ", elevated" : string.Empty)}";
+            Logger.LogInfo(identity.SessionId, $"Background session started for {description}, as {runsAs}.");
+        }
+
+        /// <summary>
         /// Gets whether a plugin's work applies to the identity's tenant: always for the app's own work and without a
         /// tenant (a plugin is then installed app wide).
         /// </summary>
@@ -258,7 +285,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             if (null == pluginId || null == identity.TenantId
                 || identity.TenantPlugins.Contains(pluginId, StringComparer.OrdinalIgnoreCase)) return true;
 
-            _logger.LogDebug($"Skipped {description}: tenant {identity.TenantId} is not assigned plugin {pluginId}.");
+            Logger.LogDebug($"Skipped {description}: tenant {identity.TenantId} is not assigned plugin {pluginId}.");
             return false;
         }
 
@@ -284,14 +311,14 @@ namespace A5Soft.CARMA.Application.Background.Hosting
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError($"{work?.GetType().FullName}.{nameof(IBackgroundWork.GetRetryTime)} has failed.", ex);
+                    Logger.LogError($"{work?.GetType().FullName}.{nameof(IBackgroundWork.GetRetryTime)} has failed.", ex);
                 }
 
                 if (next.HasValue)
                 {
                     var atUtc = next.Value.Kind == DateTimeKind.Local ? next.Value.ToUniversalTime()
                         : DateTime.SpecifyKind(next.Value, DateTimeKind.Utc);
-                    _logger.LogInfo($"{description} will be attempted again at {atUtc:O}, correlation id {correlationId}.");
+                    Logger.LogInfo($"{description} will be attempted again at {atUtc:O}, correlation id {correlationId}.");
                     return WorkResult.Retry(atUtc);
                 }
             }
@@ -309,8 +336,8 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             var id = exception.GetCorrelationId() ?? correlationId;
             if (exception.IsLogged()) return id;
 
-            if (null != exception.ToTransientException()) _logger.LogWarning(exception, description, id);
-            else _logger.LogError($"{description} has failed, correlation id {id}.", exception);
+            if (null != exception.ToTransientException()) Logger.LogWarning(exception, description, id);
+            else Logger.LogError($"{description} has failed, correlation id {id}.", exception);
 
             exception.MarkLogged(id);
             return id;
@@ -318,7 +345,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
 
         private WorkResult Abandon(string description, string correlationId, string reason)
         {
-            _logger.LogCritical($"Background work abandoned: {description}: {reason}. Correlation id {correlationId}.");
+            Logger.LogCritical($"Background work abandoned: {description}: {reason}. Correlation id {correlationId}.");
             return WorkResult.Failed;
         }
     }

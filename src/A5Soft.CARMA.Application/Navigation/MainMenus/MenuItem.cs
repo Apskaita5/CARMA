@@ -127,6 +127,16 @@ namespace A5Soft.CARMA.Application.Navigation.MainMenus
             _items.Add(item);
         }
 
+        internal void Insert(int index, IEnumerable<MenuItem> items)
+        {
+            if (ItemType != MenuItemType.Submenu) throw new InvalidOperationException(
+                $"Menu item {Name} is not a group.");
+
+            var list = items.ToList();
+            foreach (var item in list) item.Parent = this;
+            _items.InsertRange(index, list);
+        }
+
         internal IEnumerable<MenuItem> Descendants()
             => Items.SelectMany(i => new[] { i }.Concat(i.Descendants()));
 

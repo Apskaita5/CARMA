@@ -139,7 +139,9 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             bool isTenantBased)
         {
             var violations = new List<ConventionViolation>();
-            var pluginIds = plugins.ToDictionary(p => p.Assembly, p => p.Id);
+            var pluginIds = plugins.SelectMany(p => p.Assemblies
+                    .Select(a => (Assembly: a, p.Id)))
+                .ToDictionary(p => p.Assembly, p => p.Id);
             string PluginOf(Type type) => pluginIds.TryGetValue(type.Assembly, out var id) ? id : null;
 
             var handlerServices = services.Where(s => null == s.ImplementationInstance && null != s.InterfaceType

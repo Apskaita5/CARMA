@@ -206,14 +206,15 @@ namespace A5Soft.CARMA.Application.IoC
 
         /// <summary>
         /// Loads the plugins, before they are validated. Default: from the plugin folders
-        /// (<see cref="IPluginsConfiguration"/>): in each folder its library (<see cref="LoadPlugin"/>), and its UI
-        /// companion for <see cref="UiKey"/> if present. Override where plugins do not come from folders, e.g. in a
+        /// (<see cref="IPluginsConfiguration"/>): in each folder its library (<see cref="LoadPlugin"/>), the parts the
+        /// library declares (<see cref="PluginPartAttribute"/>), and its UI companion for <see cref="UiKey"/> if
+        /// present. Override where plugins do not come from folders, e.g. in a
         /// Blazor WebAssembly app, to return the assemblies downloaded from the server
         /// (<see cref="Plugins.Delivery.PluginDownloader"/>).
         /// </summary>
         /// <param name="configuration">the plugins configuration</param>
         /// <returns>the plugins loaded, in any order</returns>
-        /// <exception cref="FileNotFoundException">a plugin folder does not contain its library</exception>
+        /// <exception cref="FileNotFoundException">a plugin folder does not contain its library, or a part its library declares.</exception>
         /// <exception cref="InvalidOperationException">a plugin library has no <see cref="PluginIdAttribute"/></exception>
         protected virtual IReadOnlyList<PluginAssembly> LoadPlugins(IPluginsConfiguration configuration)
         {
@@ -229,12 +230,24 @@ namespace A5Soft.CARMA.Application.IoC
                 var assembly = LoadPlugin(libraryPath) ?? throw new InvalidOperationException(
                     $"{nameof(LoadPlugin)} returned no assembly for {libraryPath}.");
 
+                // the parts: in the plugin's own folder, as the library declares them
+                var parts = new List<Assembly>();
+                foreach (var partName in PluginAssembly.GetPartNames(assembly))
+                {
+                    var partPath = Path.Combine(Path.GetDirectoryName(libraryPath) ?? folder, partName + ".dll");
+                    if (!File.Exists(partPath)) throw new FileNotFoundException(
+                        $"Plugin folder {folder} does not contain the part {partName} its library declares.", partPath);
+                    parts.Add(LoadPlugin(partPath)
+                        ?? throw new InvalidOperationException($"{nameof(LoadPlugin)} returned no assembly for {partPath}."));
+                }
+
                 Assembly uiAssembly = null;
                 var uiPath = GetUiLibraryPath(libraryPath);
                 if (null != uiPath && File.Exists(uiPath)) uiAssembly = LoadPlugin(uiPath)
                     ?? throw new InvalidOperationException($"{nameof(LoadPlugin)} returned no assembly for {uiPath}.");
 
-                result.Add(new PluginAssembly(assembly, folder, uiAssembly));   // throws without a PluginId
+                // throws without a PluginId, or if a part is not the assembly declared
+                result.Add(new PluginAssembly(assembly, folder, uiAssembly, parts));
             }
 
             return result;
@@ -355,7 +368,7 @@ namespace A5Soft.CARMA.Application.IoC
         /// <exception cref="InvalidOperationException">called twice; a service has more than one default implementation;
         /// two use cases or trusted wire types have the same name; an assembly cannot be scanned; a configuration cannot be
         /// created; a plugin has no identifier, shares one, or is refused (the message then lists the violations); or an
-        /// app scoped service depends on a tenant scoped one</exception>
+        /// app scoped service depends on a tenant scoped one; or no <see cref="ILogger"/> implementation is registered</exception>
         /// <exception cref="FileNotFoundException">a declared unmanaged assembly or a plugin library does not exist</exception>
         public void Initialize()
         {
@@ -411,6 +424,11 @@ namespace A5Soft.CARMA.Application.IoC
             AddSystemServicesTo(services, tenantServices, system.Services);
 
             ValidateDependencies(services, tenantServices);
+
+            // logging is critical: an app that wants none registers a logger that logs nothing, explicitly
+            if (!services.Any(s => s.InterfaceType == typeof(ILogger))) throw new InvalidOperationException(
+                $"No {nameof(ILogger)} implementation is registered: every app registers one (a demo app may register " +
+                "one that logs nothing).");
 
             var configurations = frameworkScans
                 .Concat(appScans).Concat(pluginScans).Concat(pluginUiScans)
@@ -506,15 +524,26 @@ namespace A5Soft.CARMA.Application.IoC
             var loaded = new List<PluginAssembly>();
             foreach (var plugin in LoadPlugins(configuration) ?? Array.Empty<PluginAssembly>())
             {
-                // the folders are the deployment: the same assembly twice is a deployment error, not something to skip
+                // the folders are the deployment: the same assembly twice is a deployment error, not something to skip;
+                // and plugins share no assemblies (PluginPartAttribute)
                 if (null == plugin) throw new InvalidOperationException($"{nameof(LoadPlugins)} returned a null plugin.");
-                foreach (var assembly in new[] { plugin.Assembly, plugin.UiAssembly }.Where(a => null != a))
+
+                var own = plugin.Assemblies.Concat(new[] { plugin.UiAssembly })
+                    .Where(a => null != a)
+                    .ToList();
+
+                if (own.Distinct().Count() != own.Count) throw new InvalidOperationException(
+                    $"Plugin {plugin.Folder}: its library, parts and UI companion are not distinct assemblies.");
+                foreach (var assembly in own)
                 {
+                    // by name too: a host loading each plugin into a load context of its own gets two copies of one file
+                    var name = assembly.GetName().Name;
                     if (FrameworkAssemblies.Contains(assembly) || appScans.Any(s => s.Source == assembly.FullName)
-                        || loaded.Any(p => p.Assembly == assembly || p.UiAssembly == assembly)
-                        || plugin.UiAssembly == plugin.Assembly)
+                        || FrameworkAssemblies.Concat(AppAssemblies).Any(a => SameName(a, name))
+                        || loaded.Any(p => p.Owns(assembly) || p.Assemblies.Concat(new[] { p.UiAssembly })
+                            .Any(a => null != a && SameName(a, name))))
                         throw new InvalidOperationException($"Plugin {plugin.Folder}: {assembly.FullName} is an " +
-                            "assembly the app or another plugin already contains.");
+                            "assembly the app or another plugin already contains; plugins share no assemblies.");
                 }
 
                 loaded.Add(plugin);
@@ -538,16 +567,30 @@ namespace A5Soft.CARMA.Application.IoC
             return scans;
         }
 
+        private static bool SameName(Assembly assembly, string name)
+            => string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase);
+
         /// <summary>
         /// Validates a plugin and adds it, with its UI companion; any violation refuses it, which stops startup.
         /// </summary>
         private (AssemblyScan Scan, AssemblyScan UiScan) AddPlugin(PluginAssembly plugin, ServiceComposition composition,
             WireNames names)
         {
-            var scan = AssemblyScan.Of(plugin.Assembly);
+            // the library and its parts as one
+            AssemblyScan scan;
+            try
+            {
+                scan = AssemblyScan.Of(plugin);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new InvalidOperationException($"Plugin {plugin} is refused: {ex.Message}", ex);
+            }
 
             // the data portal conventions in depth, as a plugin is not under the app's unit tests; then names and overrides
             var violations = CarmaConventions.Validate(scan);
+            ValidateParts(plugin, violations);
+
             foreach (var identityType in scan.IdentityTypes) violations.Add(
                 new ConventionViolation(identityType, string.Empty,
                 "is an identity type: only the app declares one, never a plugin"));
@@ -581,6 +624,25 @@ namespace A5Soft.CARMA.Application.IoC
             if (null != uiScan) LoadUnmanagedAssemblies(uiScan, plugin.Folder);
             _plugins.Add(plugin);
             return (scan, uiScan);
+        }
+
+        /// <summary>
+        /// A plugin's parts are declared by its library only, and belong to it: a part declares no parts of its own, and
+        /// names no other plugin.
+        /// </summary>
+        private static void ValidateParts(PluginAssembly plugin, List<ConventionViolation> violations)
+        {
+            foreach (var part in plugin.Parts)
+            {
+                if (PluginAssembly.GetPartNames(part).Count > 0) violations.Add(new ConventionViolation(
+                    typeof(PluginPartAttribute), string.Empty,
+                    $"part {part.GetName().Name} declares parts of its own: only the plugin library declares parts"));
+
+                var id = part.GetCustomAttribute<PluginIdAttribute>()?.Id?.Trim();
+                if (null != id && !string.Equals(id, plugin.Id, StringComparison.OrdinalIgnoreCase))
+                    violations.Add(new ConventionViolation(typeof(PluginPartAttribute), string.Empty,
+                        $"part {part.GetName().Name} has a PluginId naming plugin {id}, not {plugin.Id}"));
+            }
         }
 
         /// <summary>

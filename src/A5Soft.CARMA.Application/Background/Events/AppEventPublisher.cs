@@ -13,7 +13,6 @@ namespace A5Soft.CARMA.Application.Background.Events
     {
         private readonly IAuthenticationStateProvider _authentication;
         private readonly BackgroundWorkRegistry _registry;
-        private readonly ILogger _logger;
         private readonly IBackgroundScheduler _scheduler;
 
 
@@ -22,14 +21,12 @@ namespace A5Soft.CARMA.Application.Background.Events
         /// </summary>
         /// <param name="authentication">the scope's identity</param>
         /// <param name="registry">the event types and handlers</param>
-        /// <param name="logger">the logger</param>
         /// <param name="scheduler">the background work provider; null where there is none (a thin client)</param>
         public AppEventPublisher(IAuthenticationStateProvider authentication, BackgroundWorkRegistry registry,
-            ILogger logger, IBackgroundScheduler scheduler = null)
+            IBackgroundScheduler scheduler = null)
         {
             _authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
             _registry = registry ?? throw new ArgumentNullException(nameof(registry));
-            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _scheduler = scheduler;
         }
 
@@ -46,7 +43,8 @@ namespace A5Soft.CARMA.Application.Background.Events
             var identity = _authentication.Identity;
             var userId = identity.IsAuthenticated && !identity.IsSystem ? identity.UserId : null;
 
-            return new AppEventContainer(_registry, _scheduler, _logger, identity.TenantId, userId);
+            return new AppEventContainer(_registry, _scheduler, _authentication.Logger, identity.TenantId,
+                userId, identity.SessionId);
         }
     }
 }

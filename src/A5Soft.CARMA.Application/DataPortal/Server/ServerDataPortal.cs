@@ -79,8 +79,9 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
         /// <param name="identityProvider">the app's identity provider, which the identity store fetches an invalidated
         /// session's identity again with</param>
         /// <param name="authorization">the authorization rules of the use cases</param>
-        /// <param name="logger">a logger; null for none</param>
-        /// <remarks>The <see cref="Domain.IDomainContext"/> is resolved from the request scope for
+        /// <param name="logger">the app's logger: for a call with a session, the call scope's logger is used instead
+        /// (<see cref="IAuthenticationStateProvider.Logger"/>), so that the entries carry the session id</param>
+        /// <remarks>The <see cref="IDomainContext"/> is resolved from the request scope for
         /// each call, as its services (e.g. the validation provider) may be scoped.</remarks>
         /// <exception cref="InvalidOperationException">the version provider gives no name or version</exception>
         public ServerDataPortal(RemoteUseCaseRegistry registry, TenantServiceMap tenantServices,
@@ -97,7 +98,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
             _identityStore = identityStore ?? throw new ArgumentNullException(nameof(identityStore));
             _identityProvider = identityProvider ?? throw new ArgumentNullException(nameof(identityProvider));
             _authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
-            Logger = logger;
+            Logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
             // fail at startup rather than publish settings no client accepts
             if (string.IsNullOrWhiteSpace(versionProvider.AppName) || null == versionProvider.AppVersion)
@@ -106,7 +107,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
         }
 
 
-        /// <summary>Gets a logger.</summary>
+        /// <summary>Gets the app's logger, for what happens outside a call's session.</summary>
         protected ILogger Logger { get; }
 
         /// <inheritdoc />
@@ -139,7 +140,8 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
             {
                 foreach (var resource in state.Resources) resource.Dispose();
 
-                return DataPortalResponse.ForError(ToError(ex, cancellationToken), !state.BodyStarted);
+                return DataPortalResponse.ForError(ToError(ex, cancellationToken, state.Logger),
+                    !state.BodyStarted);
             }
         }
 
@@ -180,6 +182,8 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
         {
             public readonly List<IDisposable> Resources = new List<IDisposable>();
             public bool BodyStarted;
+            /// <summary>The call scope's logger, once the call's identity is set; null before.</summary>
+            public ILogger Logger;
         }
 
         /// <summary>
@@ -220,6 +224,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
                 ?? throw new InvalidOperationException($"{nameof(IAuthenticationStateProvider)} is not registered in the container.");
             await authentication.InitializeAsync(identity, true, cancellationToken)
                 .ConfigureAwait(false);
+            state.Logger = authentication.Logger;
 
             var identityUpdate = IdentityUpdate.Create(call.Ticket, ticket, identity);
 
@@ -368,7 +373,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
         }
 
         private object[] ReadParameters(ReadOnlyMemory<byte> payload, RemoteUseCaseDescriptor descriptor,
-            IReadOnlyList<FileContent> files, Domain.IDomainContext context)
+            IReadOnlyList<FileContent> files, IDomainContext context)
         {
             var args = new object[descriptor.Parameters.Count];
 
@@ -489,10 +494,15 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
         /// </summary>
         /// <param name="exception">the exception</param>
         /// <param name="cancellationToken">the request's token: the caller has gone if it is cancelled</param>
-        private RemoteError ToError(Exception exception, CancellationToken cancellationToken)
+        /// <param name="logger">the call scope's logger, carrying the session id; null for the app's logger (no
+        /// session known yet)</param>
+        private RemoteError ToError(Exception exception, CancellationToken cancellationToken, ILogger logger = null)
         {
+            var log = logger ?? Logger;
+
             // the caller has gone, and nobody reads the answer
-            if (exception.IsCancellation(cancellationToken)) return new RemoteError { Kind = RemoteErrorKind.ServerError };
+            if (exception.IsCancellation(cancellationToken))
+                return new RemoteError { Kind = RemoteErrorKind.ServerError };
 
             var logged = exception.IsLogged();
 
@@ -500,15 +510,15 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
             {
                 var refusal = new RemoteError { Kind = rejected.Kind };
                 if (rejected.Kind == RemoteErrorKind.Unauthenticated || rejected.Kind == RemoteErrorKind.VersionMismatch)
-                    Logger?.LogInfo($"Remote call refused ({rejected.Kind}).", exception);
-                else LogWithCorrelationId(refusal, exception);
+                    log.LogInfo($"Remote call refused ({rejected.Kind}).", exception);
+                else LogWithCorrelationId(refusal, exception, log);
                 return refusal;
             }
 
             // the message is for the log only
             if (null != exception.ToNotAuthenticatedException())
             {
-                if (!logged) Logger?.LogInfo("Remote call refused (not authenticated).", exception);
+                if (!logged) log.LogInfo("Remote call refused (not authenticated).", exception);
                 return new RemoteError { Kind = RemoteErrorKind.Unauthenticated };
             }
 
@@ -518,8 +528,8 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
             {
                 if (!logged)
                 {
-                    if (business is NotAuthorizedException) Logger?.LogSecurityIssue(exception);
-                    else Logger?.LogDebug($"Remote call failed ({business.GetType().Name}).", exception);
+                    if (business is NotAuthorizedException) log.LogSecurityIssue(exception);
+                    else log.LogDebug($"Remote call failed ({business.GetType().Name}).", exception);
                 }
                 return Transient(new RemoteError { Kind = RemoteErrorKind.Business, Message = business.Message ?? string.Empty },
                     exception.ToTransientException());
@@ -529,7 +539,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
             var transient = exception.ToTransientException();
             if (null != transient)
             {
-                if (!logged) Logger?.LogWarning(exception);
+                if (!logged) log.LogWarning(exception);
                 try
                 {
                     var wrapped = _exceptions.ServiceUnavailable(transient, exception);
@@ -538,14 +548,14 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
                 }
                 catch (Exception ex)
                 {
-                    Logger?.LogError(ex);
+                    log.LogError(ex);
                 }
             }
 
             // nothing about the cause leaves the server
             var fault = new RemoteError { Kind = RemoteErrorKind.ServerError };
             if (logged && null != exception.GetCorrelationId()) fault.CorrelationId = exception.GetCorrelationId();
-            else LogWithCorrelationId(fault, exception);
+            else LogWithCorrelationId(fault, exception, log);
             return fault;
         }
 
@@ -561,11 +571,11 @@ namespace A5Soft.CARMA.Application.DataPortal.Server
             return error;
         }
 
-        private void LogWithCorrelationId(RemoteError error, Exception exception)
+        private static void LogWithCorrelationId(RemoteError error, Exception exception, ILogger log)
         {
             error.CorrelationId = Guid.NewGuid().ToString("N");
 
-            Logger?.LogError(new InvalidOperationException(
+            log.LogError(new InvalidOperationException(
                 $"Remote call has failed ({error.Kind}), correlation id {error.CorrelationId}.",
                 exception));
         }

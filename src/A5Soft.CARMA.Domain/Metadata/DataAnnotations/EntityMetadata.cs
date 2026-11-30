@@ -1,19 +1,25 @@
-﻿using System;
+﻿using A5Soft.CARMA.Domain.Reflection;
+using A5Soft.CARMA.Domain.UnitTests;
+using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Reflection;
-using A5Soft.CARMA.Domain.Reflection;
 
 namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
 {
     /// <summary>
-    ///  a metadata description for entity type using DataAnnotations attributes
+    /// A metadata description for an entity type using the metadata attributes (<see cref="ClassDescriptionAttribute"/>,
+    /// <see cref="DisplayAttribute"/> etc.).
     /// </summary>
+    /// <remarks>Building it checks the declarations of the type first (<see cref="DomainConventions.ValidateType"/>)
+    /// and throws <see cref="InvalidOperationException"/> listing every violation.</remarks>
     internal class EntityMetadata : IEntityMetadata
     {
         #region Fields
 
-        private readonly ClassDescriptionAttribute _displayAttribute = null;
+        private readonly ClassDescriptionAttribute _descriptionAttribute = null;
+        private readonly Assembly _descriptionAssembly = null;
 
         #endregion
 
@@ -26,18 +32,31 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                 throw new ArgumentException(
                 "Metadata can only be defined for classes or interfaces.", nameof(entityType));
 
+            var violations = DomainConventions.ValidateType(entityType);
+            if (violations.Count > 0) throw new InvalidOperationException(
+                ConventionViolation.Format($"Metadata of {entityType.FullName}", violations));
+
             EntityType = entityType;
-            _displayAttribute = GetDescriptionAttribute(entityType);
+            _descriptionAttribute = FindClassDescription(entityType, out var declaredOn);
+            if (null != _descriptionAttribute)
+            {
+                _descriptionAssembly = declaredOn.Assembly;
+                ResourceResolver.EnsureConfigured(_descriptionAssembly);
+            }
 
-            var relevantProperties = entityType.GetPublicProperties(
-                p => null == p.GetCustomAttributeWithInheritance<IgnorePropertyMetadataAttribute>())
-                .ToList();
+            var relevantProperties = GetRelevantProperties(entityType);
 
-            Properties = new ReadOnlyDictionary<string, IPropertyMetadata>(
-                relevantProperties.ToDictionary(k => k.Name,
-                    v => new PropertyMetadata(v) as IPropertyMetadata));
+            var properties = relevantProperties.ToDictionary(k => k.Name,
+                v => (IPropertyMetadata)new PropertyMetadata(entityType, v), StringComparer.Ordinal);
 
-            PropertyNames = relevantProperties.Select(p => p.Name).ToArray();
+            Properties = new ReadOnlyDictionary<string, IPropertyMetadata>(properties);
+
+            PropertyNames = relevantProperties
+                .Select((p, i) => (Name: p.Name, Index: i))
+                .OrderBy(p => properties[p.Name].GetDisplayOrder())
+                .ThenBy(p => p.Index)
+                .Select(p => p.Name)
+                .ToList().AsReadOnly();
 
             var relevantMethods = entityType.GetMethods(
                     BindingFlags.Instance | BindingFlags.Public)
@@ -45,30 +64,15 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                     Attribute: m.GetCustomAttributes<MethodDescriptionAttribute>(true)
                         .FirstOrDefault()))
                 .Where(m => null != m.Attribute)
-                .ToDictionary(k => k.Method.Name, 
-                    v => new MethodMetadata(entityType, 
-                        v.Method.Name, v.Attribute) as IMethodMetadata);
+                .GroupBy(m => m.Method.Name)
+                .Select(g => g.First())
+                .ToDictionary(k => k.Method.Name,
+                    v => new MethodMetadata(entityType, v.Method, v.Attribute) as IMethodMetadata);
 
             Methods = new ReadOnlyDictionary<string, IMethodMetadata>(relevantMethods);
-        }
 
-        private static ClassDescriptionAttribute GetDescriptionAttribute(Type entityType)
-        {
-            var displayAttributes = entityType.GetCustomAttributes(typeof(ClassDescriptionAttribute), false);
-            if ((null == displayAttributes || displayAttributes.Length < 1) && entityType.IsClass)
-            {
-                foreach (Type entityInterface in entityType.GetInterfaces()
-                    .Where(t => typeof(IDomainObject).IsAssignableFrom(t)))
-                {
-                    displayAttributes = entityInterface.GetCustomAttributes(typeof(ClassDescriptionAttribute), false);
-                    if (null != displayAttributes && displayAttributes.Length > 0) break;
-                }
-            }
-
-            if (null != displayAttributes && displayAttributes.Length > 0)
-                return (ClassDescriptionAttribute)displayAttributes[0];
-
-            return null;
+            if (IsLookup(entityType)) LookupDisplay = new LookupDisplayMetadata(
+                entityType.GetCustomAttribute<LookupDisplayAttribute>(true), Properties);
         }
 
         #endregion
@@ -82,10 +86,13 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         public ReadOnlyDictionary<string, IPropertyMetadata> Properties { get; }
 
         /// <inheritdoc cref="IEntityMetadata.PropertyNames" />
-        public string[] PropertyNames { get; }
+        public IReadOnlyList<string> PropertyNames { get; }
 
         /// <inheritdoc cref="IEntityMetadata.Methods" />
         public ReadOnlyDictionary<string, IMethodMetadata> Methods { get; }
+
+        /// <inheritdoc cref="IEntityMetadata.LookupDisplay" />
+        public ILookupDisplayMetadata LookupDisplay { get; }
 
         #endregion
 
@@ -94,34 +101,59 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         /// <inheritdoc cref="IEntityMetadata.GetPropertyMetadata" />
         public IPropertyMetadata GetPropertyMetadata(string propertyName)
         {
-            if (Properties.ContainsKey(propertyName)) return Properties[propertyName];
-            return null;
+            if (null == propertyName) return null;
+            return Properties.TryGetValue(propertyName, out var result) ? result : null;
         }
 
         /// <inheritdoc cref="IEntityMetadata.GetDisplayNameForNew" />
         public string GetDisplayNameForNew()
-        {
-            if (null == _displayAttribute) return EntityType.Name.SplitCamelCase();
-
-            var value = _displayAttribute.GetNameForNew();
-            return value.IsNullOrWhiteSpace() ? EntityType.Name.SplitCamelCase() : value;
-        }
+            => Resolve(ClassDescriptionAttribute.NameForNewMember) ?? EntityType.Name.SplitCamelCase();
 
         /// <inheritdoc cref="IEntityMetadata.GetDisplayNameForOld" />
         public string GetDisplayNameForOld()
-        {
-            if (null == _displayAttribute) return string.Empty;
+            => Resolve(ClassDescriptionAttribute.NameForOldMember) ?? EntityType.Name.SplitCamelCase();
 
-            var value = _displayAttribute.GetNameForOld();
-            return value.IsNullOrWhiteSpace() ? EntityType.Name.SplitCamelCase() : value;
-        }
-                                      
         /// <inheritdoc cref="IEntityMetadata.GetHelpUri" />
-        public string GetHelpUri()
-        {
-            if (null == _displayAttribute) return string.Empty;
+        public string GetHelpUri() => Resolve(ClassDescriptionAttribute.HelpUriMember) ?? string.Empty;
 
-            return _displayAttribute.GetHelpUri() ?? string.Empty;
+        /// <summary>
+        /// Finds the <see cref="ClassDescriptionAttribute"/> of a type: on the type itself, else on the most specific of
+        /// its domain object interfaces (incl. inherited ones) that declare one. Not inherited through base classes: an
+        /// inherited class is a different entity.
+        /// </summary>
+        /// <param name="entityType">the type described (a class or an interface)</param>
+        /// <param name="declaredOn">the type that declares the attribute found</param>
+        /// <param name="ambiguous">the unrelated interfaces declaring one, if more than one; otherwise empty</param>
+        internal static ClassDescriptionAttribute FindClassDescription(Type entityType, out Type declaredOn,
+            out IReadOnlyList<Type> ambiguous)
+            => entityType.GetTypeAttributeWithInterfaces<ClassDescriptionAttribute>(
+                t => typeof(IDomainObject).IsAssignableFrom(t), out declaredOn, out ambiguous);
+
+        /// <inheritdoc cref="FindClassDescription(Type, out Type, out IReadOnlyList{Type})"/>
+        internal static ClassDescriptionAttribute FindClassDescription(Type entityType, out Type declaredOn)
+            => FindClassDescription(entityType, out declaredOn, out _);
+
+        /// <summary>
+        /// Gets whether a type is a lookup (implements <see cref="ILookup{T}"/>).
+        /// </summary>
+        internal static bool IsLookup(Type type)
+            => type.GetInterfaces().Concat(type.IsInterface ? new[] { type } : Array.Empty<Type>())
+                .Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ILookup<>));
+
+        /// <summary>
+        /// Gets the public instance properties that have metadata: all but those marked
+        /// <see cref="IgnorePropertyMetadataAttribute"/>.
+        /// </summary>
+        internal static List<PropertyInfo> GetRelevantProperties(Type entityType)
+            => entityType.GetPublicProperties(
+                p => null == p.GetCustomAttributeWithInheritance<IgnorePropertyMetadataAttribute>()
+                    && p.GetIndexParameters().Length < 1)
+                .ToList();
+
+        private string Resolve(string member)
+        {
+            if (null == _descriptionAttribute) return null;
+            return ResourceResolver.Resolve(_descriptionAssembly, _descriptionAttribute.Key, member);
         }
 
         #endregion

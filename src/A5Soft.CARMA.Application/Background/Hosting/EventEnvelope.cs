@@ -22,13 +22,14 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         private EventEnvelope() { }
 
         internal EventEnvelope(string eventKey, string handlerKey, string tenantId, string userId,
-            string correlationId, string payload)
+            Guid sessionId, string correlationId, string payload)
         {
             Id = Guid.NewGuid();
             EventKey = eventKey;
             HandlerKey = handlerKey;
             TenantId = tenantId;
             UserId = userId;
+            SessionId = sessionId;
             CorrelationId = correlationId;
             CreatedUtc = DateTime.UtcNow;
             Payload = payload;
@@ -58,6 +59,15 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         /// </summary>
         [JsonProperty("u")]
         public string UserId { get; private set; }
+
+        /// <summary>
+        /// Gets the publishing user's session (<see cref="Authorization.Identity.CarmaIdentity.SessionId"/>), which a
+        /// handler that runs as the publishing user continues, so that its log entries are the session's;
+        /// <see cref="Guid.Empty"/> for a handler that runs as the system identity (a new session), and for a work item
+        /// stored before session ids.
+        /// </summary>
+        [JsonProperty("s", DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public Guid SessionId { get; private set; }
 
         /// <summary>
         /// Gets the correlation id: shared by every work item of one <see cref="AppEventContainer"/>, and in the log

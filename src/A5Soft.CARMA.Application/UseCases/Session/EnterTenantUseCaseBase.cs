@@ -55,7 +55,10 @@ namespace A5Soft.CARMA.Application.UseCases.Session
                 : await services.TenantPlugins.GetPluginsAsync(tenantId, CancellationToken.None).ConfigureAwait(false);
             var plugins = services.TenantServices.ValidateAssignment(tenantId, assigned);
 
-            return await StartSessionAsync(services, identity.UserId, tenantId, plugins, false).ConfigureAwait(false);
+            var session = await StartSessionAsync(services, identity.UserId, tenantId, plugins, false)
+                .ConfigureAwait(false);
+            LogSessionEvent(session, $"has entered tenant {tenantId}");
+            return session;
         }
     }
 }

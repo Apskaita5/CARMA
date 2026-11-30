@@ -34,12 +34,10 @@ namespace A5Soft.CARMA.Application
         /// <param name="lookups">the lookup service</param>
         /// <param name="clientCache">the scope's cache of values fetched from a remote server</param>
         /// <param name="events">the publisher of application events</param>
-        /// <param name="logger">the logger</param>
-        protected ApplicationContextBase(Domain.IDomainContext domainContext,
+        protected ApplicationContextBase(IDomainContext domainContext,
             IAuthorizationProvider authorizationProvider, IClientDataPortal dataPortal,
             IAuthenticationStateProvider authentication, IExceptionFactory exceptionFactory,
-            ILookupService lookups, Caching.IClientCache clientCache,
-            IAppEventPublisher events, ILogger logger)
+            ILookupService lookups, IClientCache clientCache, IAppEventPublisher events)
         {
             _domain = domainContext ?? throw new ArgumentNullException(nameof(domainContext));
             AuthorizationProvider = authorizationProvider ?? throw new ArgumentNullException(nameof(authorizationProvider));
@@ -47,7 +45,6 @@ namespace A5Soft.CARMA.Application
             Authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
             ExceptionFactory = exceptionFactory ?? throw new ArgumentNullException(nameof(exceptionFactory));
             Lookups = lookups ?? throw new ArgumentNullException(nameof(lookups));
-            Logger = logger ?? throw new ArgumentNullException(nameof(logger));
             ClientCache = clientCache ?? throw new ArgumentNullException(nameof(clientCache));
             Events = events ?? throw new ArgumentNullException(nameof(events));
         }
@@ -69,7 +66,7 @@ namespace A5Soft.CARMA.Application
         public IClientDataPortal DataPortal { get; }
 
         /// <inheritdoc />
-        public ILogger Logger { get; }
+        public ILogger Logger => Authentication.Logger;
 
         /// <inheritdoc />
         public IAuthenticationStateProvider Authentication { get; }

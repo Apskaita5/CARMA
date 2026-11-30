@@ -74,8 +74,11 @@ namespace A5Soft.CARMA.Application.UseCases.Session
             // every session of the user ends, this one included; the caller continues in a new one
             await services.Store.EndUserSessionsAsync(identity.UserId, CancellationToken.None).ConfigureAwait(false);
 
-            return await StartSessionAsync(services, identity.UserId, identity.TenantId, identity.TenantPlugins, false)
+            var session = await StartSessionAsync(services, identity.UserId, identity.TenantId, identity.TenantPlugins,
+                false)
                 .ConfigureAwait(false);
+            LogSessionEvent(session, "has changed the password");
+            return session;
         }
     }
 }

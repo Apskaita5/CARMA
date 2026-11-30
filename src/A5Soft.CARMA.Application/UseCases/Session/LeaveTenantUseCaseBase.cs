@@ -24,6 +24,13 @@ namespace A5Soft.CARMA.Application.UseCases.Session
         /// </summary>
         /// <returns>the identity of the new session</returns>
         public Task<TIdentity> LeaveTenantAsync() => RunAsync(dp => dp.FetchAsync<TIdentity>(GetType()),
-            () => StartSessionAsync(RequireServices(), Identity.UserId, null, null, false));
+            async () =>
+            {
+                var tenantId = Identity.TenantId;
+                var session = await StartSessionAsync(RequireServices(), Identity.UserId, null, null, false)
+                    .ConfigureAwait(false);
+                LogSessionEvent(session, $"has left tenant {tenantId}");
+                return session;
+            });
     }
 }

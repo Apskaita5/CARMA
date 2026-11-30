@@ -74,6 +74,9 @@ namespace A5Soft.CARMA.Application.UseCases.Session
             var pending = await IsSecondFactorRequiredAsync(services, identity).ConfigureAwait(false);
             var session = await StartSessionAsync(services, identity, null, null, pending).ConfigureAwait(false);
 
+            LogSessionEvent(session, $"(id {session.UserId}) has logged in"
+                + (pending ? ", the second factor pending" : string.Empty));
+
             if (pending) await services.SecondFactor.SendCodeAsync(session, CancellationToken.None).ConfigureAwait(false);
 
             return session;

@@ -29,8 +29,8 @@ namespace A5Soft.CARMA.Application.Background.Events
         private bool _flushed;
 
 
-        internal AppEventContainer(BackgroundWorkRegistry registry, IBackgroundScheduler scheduler, ILogger logger,
-            string tenantId, string userId)
+        internal AppEventContainer(BackgroundWorkRegistry registry, IBackgroundScheduler scheduler,
+            ILogger logger, string tenantId, string userId, Guid sessionId)
         {
             _registry = registry;
             _scheduler = scheduler;
@@ -38,6 +38,7 @@ namespace A5Soft.CARMA.Application.Background.Events
             TenantId = tenantId;
             UserId = userId;
             CorrelationId = WireFormat.NewId();
+            SessionId = null == userId ? Guid.Empty : sessionId;
         }
 
 
@@ -49,6 +50,12 @@ namespace A5Soft.CARMA.Application.Background.Events
         /// (<see cref="RunAsPublishingUserAttribute"/>); null for none: those handlers are then skipped.
         /// </summary>
         public string UserId { get; }
+
+        /// <summary>
+        /// Gets the publishing user's session, which the handlers that run as the publishing user continue;
+        /// <see cref="Guid.Empty"/> without a user.
+        /// </summary>
+        public Guid SessionId { get; }
 
         /// <summary>Gets the correlation id of the container's work items.</summary>
         public string CorrelationId { get; }
@@ -102,7 +109,8 @@ namespace A5Soft.CARMA.Application.Background.Events
 
                 // the user only where the handler needs it
                 var envelope = new EventEnvelope(eventKey, handler.Key, TenantId,
-                    handler.RunsAsPublishingUser ? UserId : null, CorrelationId, payload);
+                    handler.RunsAsPublishingUser ? UserId : null,
+                    handler.RunsAsPublishingUser ? SessionId : Guid.Empty, CorrelationId, payload);
 
                 if (maxSize > 0)
                 {

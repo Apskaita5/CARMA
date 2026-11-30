@@ -35,8 +35,11 @@ namespace A5Soft.CARMA.Application.UseCases.Session
             }
         }, async () =>
         {
+            var identity = Context.Authentication.Identity;
+            if (!identity.IsAnonymous) LogSessionEvent(identity, "has logged out");
+
             // a local login (a thick client) has no session to end
-            if (null == Context.Authentication.Identity.Ticket) return;
+            if (null == identity.Ticket) return;
             await EndSessionAsync(RequireServices()).ConfigureAwait(false);
         });
     }

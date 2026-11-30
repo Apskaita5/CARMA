@@ -16,6 +16,10 @@ namespace A5Soft.CARMA.Application.UseCases.Session
     /// (after <see cref="CarmaIdentity.WithEndpoint"/>) and discards the old one.</para>
     /// <para>None of them can be cancelled: they all change state. None logs its argument: credentials,
     /// codes and tokens never reach the log.</para>
+    /// <para>A session keeps its id (<see cref="CarmaIdentity.SessionId"/>) from login to logout: a session started
+    /// for the scope's own user (second factor, tenant switch, password change) continues the scope's session; a login
+    /// starts a new one. Each logs its event with the session id (<see cref="LogSessionEvent"/>), the login with the
+    /// user, so that every entry of a session can be traced to its user.</para>
     /// <para>The framework is not localized, so the app's hooks throw the app's own business exceptions; the
     /// bases throw <see cref="NotAuthenticatedException"/> only, which needs no message.</para>
     /// </remarks>
@@ -81,6 +85,7 @@ namespace A5Soft.CARMA.Application.UseCases.Session
 
         /// <summary>
         /// Starts a session with an identity fetched already, ending the scope's session (if any).
+        /// The new session keeps the scope's session id if the scope belongs to the same user, and gets a new one otherwise (a login).
         /// </summary>
         /// <param name="services">the server side services</param>
         /// <param name="identity">the user's identity, fetched for the tenant</param>
@@ -92,6 +97,10 @@ namespace A5Soft.CARMA.Application.UseCases.Session
             string tenantId, IReadOnlyCollection<string> tenantPlugins, bool secondFactorPending)
         {
             if (null == identity) throw new ArgumentNullException(nameof(identity));
+
+            var current = Context.Authentication.Identity;
+            identity = identity.WithSessionId(!current.IsAnonymous && current.UserId == identity.UserId
+                && current.SessionId != Guid.Empty ? current.SessionId : Guid.NewGuid());
 
             await EndSessionAsync(services).ConfigureAwait(false);
 
@@ -108,6 +117,18 @@ namespace A5Soft.CARMA.Application.UseCases.Session
             var ticketId = GetTicketId(services);
             if (null != ticketId) await services.Store.EndSessionAsync(ticketId, CancellationToken.None)
                 .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Logs a session event (Info) with the session's id, naming the user (<see cref="CarmaIdentity.Email"/>; the
+        /// user name if there is none; the user id if there is neither).
+        /// </summary>
+        /// <param name="identity">the identity of the session</param>
+        /// <param name="what">what has happened, completing "user ... "</param>
+        protected void LogSessionEvent(CarmaIdentity identity, string what)
+        {
+            if (null == identity) throw new ArgumentNullException(nameof(identity));
+            Context.Logger.LogInfo(identity.SessionId, $"User {identity.LogName} {what}.");
         }
 
         /// <summary>

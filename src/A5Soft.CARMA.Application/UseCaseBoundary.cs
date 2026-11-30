@@ -17,7 +17,7 @@ namespace A5Soft.CARMA.Application
         /// </summary>
         /// <param name="exception">the failure</param>
         /// <param name="cancellationToken">the caller's token</param>
-        /// <param name="logger">the logger</param>
+        /// <param name="logger">the scope's logger (<see cref="Authorization.Identity.IAuthenticationStateProvider.Logger"/>)</param>
         /// <param name="factory">the app's business exception factory</param>
         /// <param name="source">the use case or service, for the log</param>
         /// <param name="method">the method, for the log</param>
@@ -26,6 +26,8 @@ namespace A5Soft.CARMA.Application
         public static Exception Handle(Exception exception, CancellationToken cancellationToken, ILogger logger,
             IExceptionFactory factory, Type source, string method)
         {
+            if (null == logger) throw new ArgumentNullException(nameof(logger));
+
             // 5: the caller has stopped waiting
             if (exception.IsCancellation(cancellationToken)) return exception;
 
@@ -39,8 +41,8 @@ namespace A5Soft.CARMA.Application
                 if (logged) return exception;
 
                 if (businessEx is NotAuthorizedException && null == notAuthenticatedEx)
-                    logger?.LogSecurityIssue(exception);
-                else logger?.LogDebug($"{source.Name}.{method}: {exception.GetType().Name}", exception);   // the full tree
+                    logger.LogSecurityIssue(exception);
+                else logger.LogDebug($"{source.Name}.{method}: {exception.GetType().Name}", exception);   // the full tree
 
                 return exception.MarkLogged();
             }
@@ -49,7 +51,7 @@ namespace A5Soft.CARMA.Application
             var transient = exception.ToTransientException();
             if (null != transient)
             {
-                if (!logged) logger?.LogWarning(exception);
+                if (!logged) logger.LogWarning(exception);
 
                 var business = factory?.ServiceUnavailable(transient, exception) ?? throw new InvalidOperationException(
                     $"{nameof(IExceptionFactory)}.{nameof(IExceptionFactory.ServiceUnavailable)} " +
@@ -61,7 +63,7 @@ namespace A5Soft.CARMA.Application
             if (!logged)
             {
                 var correlationId = Guid.NewGuid().ToString("N");
-                logger?.LogError($"{source.Name}.{method} has failed, correlation id {correlationId}.", exception);
+                logger.LogError($"{source.Name}.{method} has failed, correlation id {correlationId}.", exception);
                 exception.MarkLogged(correlationId);
             }
 

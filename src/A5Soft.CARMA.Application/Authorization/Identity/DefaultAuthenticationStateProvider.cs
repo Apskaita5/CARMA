@@ -19,6 +19,7 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
         private readonly object _lock = new object();
         private readonly List<Func<IdentityChangedEventArgs, Task>> _handlers = new List<Func<IdentityChangedEventArgs, Task>>();
         private readonly ILogger _logger;
+        private readonly SessionLogger _sessionLogger;
         private readonly IUiDispatcher _dispatcher;
         private readonly IIdentityStore _store;
         private readonly IIdentityProvider _identityProvider;
@@ -28,14 +29,15 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
 
 
         /// <summary>Creates the provider.</summary>
-        /// <param name="logger">a logger for failing handlers</param>
+        /// <param name="logger">the app's logger</param>
         /// <param name="dispatcher">the UI dispatcher; null if the app has none</param>
         /// <param name="identityStore">the identity store; null in builds without the server role</param>
         /// <param name="identityProvider">the app's identity provider; null in builds without the server role</param>
-        public DefaultAuthenticationStateProvider(ILogger logger = null, IUiDispatcher dispatcher = null,
+        public DefaultAuthenticationStateProvider(ILogger logger, IUiDispatcher dispatcher = null,
             IIdentityStore identityStore = null, IIdentityProvider identityProvider = null)
         {
-            _logger = logger;
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _sessionLogger = new SessionLogger(logger, this);
             _dispatcher = dispatcher;
             _store = identityStore;
             _identityProvider = identityProvider;
@@ -47,6 +49,9 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
         {
             get { lock (_lock) return _identity; }
         }
+
+        /// <inheritdoc />
+        public ILogger Logger => _sessionLogger;
 
 
         /// <inheritdoc />
@@ -92,12 +97,19 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
             {
                 old = _identity;
                 if (old.IsAnonymous || refreshed.IsAnonymous || old.UserId != refreshed.UserId
-                    || old.TenantId != refreshed.TenantId || old.IsSecondFactorPending != refreshed.IsSecondFactorPending)
+                    || old.TenantId != refreshed.TenantId || old.IsSecondFactorPending != refreshed.IsSecondFactorPending
+                    || (refreshed.SessionId != Guid.Empty && old.SessionId != Guid.Empty
+                        && refreshed.SessionId != old.SessionId))
                     throw new InvalidOperationException(
                         "The refreshed identity belongs to another session: start a new scope for it.");
 
                 // the endpoint is the client's: the server never knows it
                 current = Equals(refreshed.Endpoint, old.Endpoint) ? refreshed : refreshed.WithEndpoint(old.Endpoint);
+
+                // the session stays the scope's, also where the refreshed identity has lost it; a scope without one
+                // (an identity from before session ids) takes the refreshed identity's
+                if (old.SessionId != Guid.Empty) current = current.WithSessionId(old.SessionId);
+
                 _identity = current;
             }
 
@@ -144,7 +156,7 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
                 }
                 catch (Exception ex)
                 {
-                    _logger?.LogError(ex);
+                    _sessionLogger.LogError(ex);
                 }
             }
         }

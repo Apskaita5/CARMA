@@ -113,10 +113,12 @@ namespace A5Soft.CARMA.Application.IoC.Plugins.Delivery
                     paths[(plugin.Id.ToLowerInvariant(), name.ToLowerInvariant())] = path;
                 }
 
-                var native = ((IEnumerable<UnmanagedAssemblyDescriptor>)AssemblyScan.Of(plugin.Assembly)
+                // the library's and its parts' (the parts are among the files, as every managed assembly of the folder)
+                var native = ((IEnumerable<UnmanagedAssemblyDescriptor>)AssemblyScan.Of(plugin)
                         .ExternalDependencies?.UnmanagedAssemblies ?? Enumerable.Empty<UnmanagedAssemblyDescriptor>())
-                    .Where(d => null != d && d.ForBuildConfiguration.Serves(BuildConfiguration.Client))
-                    .Select(d => d.Path).ToList();
+                        .Where(d => null != d && d.ForBuildConfiguration.Serves(BuildConfiguration.Client))
+                        .Select(d => d.Path)
+                        .ToList();
 
                 entries.Add(new PluginManifestEntry(plugin.Id, plugin.Assembly.GetName().Version?.ToString(),
                     libraryFile, uiLibrary, files, native));

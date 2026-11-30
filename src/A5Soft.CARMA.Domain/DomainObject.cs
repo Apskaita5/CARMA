@@ -7,7 +7,6 @@ using A5Soft.CARMA.Domain.Rules;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Linq;
 
@@ -109,40 +108,30 @@ namespace A5Soft.CARMA.Domain
 
         /// <inheritdoc cref="ITrackState.IsDeleted" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public bool IsDeleted
             => _isDeleted;
 
         /// <inheritdoc cref="ITrackState.IsDirty" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool IsDirty
             => IsSelfDirty || _childrenManager.IsDirty();
 
         /// <inheritdoc cref="ITrackState.IsSelfDirty" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool IsSelfDirty
             => _isDirty;
 
         /// <inheritdoc cref="ITrackState.ContainsNewData" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool ContainsNewData
             => SelfContainsNewData || _childrenManager.ContainsNewData();
 
         /// <inheritdoc cref="ITrackState.SelfContainsNewData" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool SelfContainsNewData
             => _containsNewData;
@@ -276,7 +265,7 @@ namespace A5Soft.CARMA.Domain
             }
             else
             {
-                OnPropertiesChanged(RulesManager.Metadata.PropertyNames);
+                OnPropertiesChanged(RulesManager.Metadata.PropertyNames.ToArray());
             }
         }
 
@@ -303,16 +292,12 @@ namespace A5Soft.CARMA.Domain
 
         /// <inheritdoc cref="ITrackState.IsSavable" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool IsSavable
             => IsDirty && IsValid;
 
         /// <inheritdoc cref="ITrackState.IsValid" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool IsValid
         {
@@ -321,16 +306,12 @@ namespace A5Soft.CARMA.Domain
 
         /// <inheritdoc cref="ITrackState.IsSelfValid" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool IsSelfValid 
             => RulesManager.ErrorCount < 1;
 
         /// <inheritdoc cref="ITrackState.HasWarnings" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool HasWarnings
         {
@@ -339,8 +320,6 @@ namespace A5Soft.CARMA.Domain
 
         /// <inheritdoc cref="ITrackState.HasSelfWarnings" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual bool HasSelfWarnings
             => RulesManager.WarningCount > 0;
@@ -349,16 +328,12 @@ namespace A5Soft.CARMA.Domain
         /// Gets a collection of broken rules for the domain entity.
         /// </summary>
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public BrokenRules BrokenRules
             => RulesManager;
 
         /// <inheritdoc cref="ITrackState.LockedProperties" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public virtual string[] LockedProperties
             => _noLockedProperties;
@@ -475,8 +450,6 @@ namespace A5Soft.CARMA.Domain
 
         /// <inheritdoc cref="IChild.Parent" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         [IgnorePropertyMetadata]
         public IDomainObject Parent 
@@ -484,8 +457,6 @@ namespace A5Soft.CARMA.Domain
 
         /// <inheritdoc cref="ITrackState.IsChild" />
         [Browsable(false)]
-        [Display(AutoGenerateField = false)]
-        [ScaffoldColumn(false)]
         [IgnorePropertyMetadata]
         public bool IsChild
             => _isChild;

@@ -1,7 +1,6 @@
-﻿using System;
-using System.Collections.Concurrent;
+﻿using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
+using System;
 using System.Collections.Generic;
-using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Reflection;
 
@@ -100,6 +99,81 @@ namespace A5Soft.CARMA.Domain.Reflection
                 if (null != result && result.Length > 0) return (TAttribute)result[0];
             }
 
+            return null;
+        }
+
+        /// <summary>
+        /// Gets a type level attribute (not inherited through base classes) declared on the type itself or, if not, on
+        /// the most specific of its interfaces (incl. interfaces inherited by its interfaces and by its base classes)
+        /// that declare it: an interface declaring it that another declaring interface inherits is skipped.
+        /// </summary>
+        /// <typeparam name="TAttribute">a type of the attribute to get</typeparam>
+        /// <param name="type">the class or interface</param>
+        /// <param name="interfaceFilter">the interfaces to consider; null for all</param>
+        /// <param name="declaredOn">the type that declares the attribute found; null if none</param>
+        /// <param name="ambiguous">the most specific declaring interfaces, if more than one (unrelated) declare it
+        /// (the first by full name is returned); otherwise empty</param>
+        internal static TAttribute GetTypeAttributeWithInterfaces<TAttribute>(this Type type,
+            Func<Type, bool> interfaceFilter, out Type declaredOn, out IReadOnlyList<Type> ambiguous)
+            where TAttribute : Attribute
+        {
+            if (null == type) throw new ArgumentNullException(nameof(type));
+
+            ambiguous = Array.Empty<Type>();
+
+            var own = type.GetCustomAttribute<TAttribute>(false);
+            if (null != own)
+            {
+                declaredOn = type;
+                return own;
+            }
+
+            // GetInterfaces returns every interface, also those inherited by interfaces and by base classes
+            var candidates = type.GetInterfaces()
+                .Where(i => null == interfaceFilter || interfaceFilter(i))
+                .Where(i => i.IsDefined(typeof(TAttribute), false))
+                .ToList();
+            var mostSpecific = candidates
+                .Where(c => !candidates.Any(d => d != c && c.IsAssignableFrom(d)))
+                .OrderBy(c => c.FullName, StringComparer.Ordinal)
+                .ToList();
+
+            if (mostSpecific.Count < 1)
+            {
+                declaredOn = null;
+                return null;
+            }
+
+            if (mostSpecific.Count > 1) ambiguous = mostSpecific.AsReadOnly();
+            declaredOn = mostSpecific[0];
+            return declaredOn.GetCustomAttribute<TAttribute>(false);
+        }
+
+        /// <summary>
+        /// Gets a first custom attribute of type TAttribute for the property specified, and the property (of the same
+        /// type, an ancestor class or an interface) that declares it. Searches as
+        /// <see cref="GetCustomAttributeWithInheritance{TAttribute}(PropertyInfo)"/>.
+        /// </summary>
+        /// <typeparam name="TAttribute">a type of the custom attribute to get</typeparam>
+        /// <param name="prop">the property</param>
+        /// <param name="declaredOn">the property declaring the attribute found; null if none</param>
+        internal static TAttribute GetCustomAttributeWithInheritance<TAttribute>(
+            this PropertyInfo prop, out PropertyInfo declaredOn) where TAttribute : Attribute
+        {
+            if (null == prop) throw new ArgumentNullException(nameof(prop));
+
+            foreach (var iProp in GetInheritedProperties(prop)
+                .Concat(GetInterfaceProperties(prop)))
+            {
+                var result = iProp.GetCustomAttributes(typeof(TAttribute), false);
+                if (null != result && result.Length > 0)
+                {
+                    declaredOn = iProp;
+                    return (TAttribute)result[0];
+                }
+            }
+
+            declaredOn = null;
             return null;
         }
 
@@ -320,193 +394,37 @@ namespace A5Soft.CARMA.Domain.Reflection
             return result;
         }
 
-        private static string LookupResource(Type resourceManagerProvider, string resourceKey)
-        {
-            foreach (PropertyInfo staticProperty in resourceManagerProvider.GetProperties(
-                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public))
-            {
-                if (staticProperty.PropertyType == typeof(System.Resources.ResourceManager))
-                {
-                    var resourceManager = (System.Resources.ResourceManager)staticProperty.GetValue(null, null);
-                    return resourceManager.GetString(resourceKey);
-                }
-            }
-
-            return resourceKey; // Fallback with the key name
-        }
 
 
         #region Enum Localization
 
         /// <summary>
-        /// Gets a localized name of an enum value. (see <see cref="DisplayAttribute.Name"/>)
+        /// Gets a localized name of an enum value (see <see cref="Metadata.IEnumMetadata.GetDisplayName"/>):
+        /// the name declared by <see cref="DisplayAttribute"/>, the member name if none; flag combinations are composed.
         /// </summary>
         /// <typeparam name="TEnum">type of enum (could be nullable)</typeparam>
-        /// <param name="value"></param>
+        /// <param name="value">the value; empty string for null</param>
         public static string GetEnumDisplayName<TEnum>(this TEnum value)
-        {
-            if (value == null) return string.Empty;
-
-            var metadata = GetEnumMetadata<TEnum>();
-            return GetDisplayValue(metadata, value, m => m.GetDisplayName());
-        }
+            => null == value ? string.Empty
+                : DefaultMetadataProvider.GetDefaultEnumMetadata(typeof(TEnum)).GetDisplayName(value);
 
         /// <summary>
-        /// Gets a localized short name of an enum value. (see <see cref="DisplayAttribute.ShortName"/>)
+        /// Gets a localized short name of an enum value (see <see cref="Metadata.IEnumMetadata.GetDisplayShortName"/>).
         /// </summary>
         /// <typeparam name="TEnum">type of enum (could be nullable)</typeparam>
-        /// <param name="value"></param>
+        /// <param name="value">the value; empty string for null</param>
         public static string GetEnumDisplayShortName<TEnum>(this TEnum value)
-        {
-            if (value == null) return string.Empty;
-
-            var metadata = GetEnumMetadata<TEnum>();
-            return GetDisplayValue(metadata, value, m => m.GetShortName());
-        }
+            => null == value ? string.Empty
+                : DefaultMetadataProvider.GetDefaultEnumMetadata(typeof(TEnum)).GetDisplayShortName(value);
 
         /// <summary>
-        /// Gets a localized description of an enum value. (see <see cref="DisplayAttribute.Description"/>)
+        /// Gets a localized description of an enum value (see <see cref="Metadata.IEnumMetadata.GetDisplayDescription"/>).
         /// </summary>
         /// <typeparam name="TEnum">type of enum (could be nullable)</typeparam>
-        /// <param name="value"></param>
+        /// <param name="value">the value; empty string for null</param>
         public static string GetEnumDisplayDescription<TEnum>(this TEnum value)
-        {
-            if (value == null) return string.Empty;
-
-            var metadata = GetEnumMetadata<TEnum>();
-            return GetDisplayValue(metadata, value, m => m.GetDescription()) ?? string.Empty;
-        }
-
-
-        private static readonly ConcurrentDictionary<Type, EnumMetadata> _enumCache =
-            new ConcurrentDictionary<Type, EnumMetadata>();
-
-        private static EnumMetadata GetEnumMetadata<TEnum>()
-        {
-            var enumType = typeof(TEnum);
-            var underlyingType = Nullable.GetUnderlyingType(enumType) ?? enumType;
-
-            if (null != underlyingType && underlyingType.IsEnum)
-                return _enumCache.GetOrAdd(underlyingType, type => new EnumMetadata(type));
-
-            if (enumType.IsEnum) return _enumCache.GetOrAdd(enumType, type => new EnumMetadata(type));
-
-            throw new ArgumentException($"Type {enumType.Name} is not an enum type.");
-        }
-
-        private static string GetDisplayValue<TEnum>(EnumMetadata metadata, TEnum value, Func<EnumMemberMetadata, string> selector)
-        {
-            if (metadata.IsFlags) return GetFlagsDisplayValue(metadata, value, selector);
-            return GetSingleDisplayValue(metadata, value, selector);
-        }
-
-        private static string GetSingleDisplayValue<TEnum>(EnumMetadata metadata, TEnum value,
-            Func<EnumMemberMetadata, string> selector)
-        {
-            var valueName = value.ToString();
-
-            if (metadata.Members.TryGetValue(valueName, out var memberMetadata))
-            {
-                return selector(memberMetadata) ?? valueName;
-            }
-
-            return valueName;
-        }
-
-        private static string GetFlagsDisplayValue<TEnum>(EnumMetadata metadata, TEnum value,
-            Func<EnumMemberMetadata, string> selector)
-        {
-            var enumValue = Convert.ToInt64(value);
-            var parts = new List<string>();
-
-            // Handle zero value
-            if (enumValue == 0)
-            {
-                var zeroMember = metadata.Members.Values.FirstOrDefault(m => m.Value == 0);
-                if (zeroMember != null)
-                {
-                    return selector(zeroMember) ?? zeroMember.Name;
-                }
-                return value.ToString();
-            }
-
-            // Check each flag
-            foreach (var member in metadata.Members.Values)
-            {
-                if (member.Value == 0)
-                    continue;
-
-                if ((enumValue & member.Value) == member.Value)
-                {
-                    var displayValue = selector(member) ?? member.Name;
-                    parts.Add(displayValue);
-                }
-            }
-
-            return parts.Count > 0 ? string.Join(", ", parts) : value.ToString();
-        }
-
-        private class EnumMetadata
-        {
-            public bool IsFlags { get; }
-            public ConcurrentDictionary<string, EnumMemberMetadata> Members { get; }
-
-            public EnumMetadata(Type enumType)
-            {
-                IsFlags = enumType.GetCustomAttribute<FlagsAttribute>() != null;
-                Members = new ConcurrentDictionary<string, EnumMemberMetadata>();
-
-                foreach (var field in enumType.GetFields(BindingFlags.Public | BindingFlags.Static))
-                {
-                    var memberMetadata = new EnumMemberMetadata(field);
-
-                    Members[field.Name] = memberMetadata;
-                }
-            }
-        }
-
-        private class EnumMemberMetadata
-        {
-            public EnumMemberMetadata(FieldInfo forField)
-            {
-                Name = forField.Name;
-                Value = Convert.ToInt64(forField.GetValue(null));
-
-                var descriptionAttributes = forField.GetCustomAttributes(
-                    typeof(DisplayAttribute), false) as DisplayAttribute[];
-
-                if (null == descriptionAttributes || descriptionAttributes.Length < 1)
-                    DisplayAttribute = null;
-                else DisplayAttribute = descriptionAttributes[0];
-            }
-
-
-            public long Value { get; }
-
-            public string Name { get; }
-
-            public DisplayAttribute DisplayAttribute { get; }
-
-
-            public string GetDisplayName()
-            {
-                var result = DisplayAttribute?.GetName();
-                if (!string.IsNullOrWhiteSpace(result)) return result;
-                return Name;
-            }
-
-            public string GetShortName()
-            {
-                var result = DisplayAttribute?.GetShortName();
-                if (!string.IsNullOrWhiteSpace(result)) return result;
-                return Name;
-            }
-
-            public string GetDescription()
-            {
-                return DisplayAttribute?.GetDescription() ?? string.Empty;
-            }
-        }
+            => null == value ? string.Empty
+                : DefaultMetadataProvider.GetDefaultEnumMetadata(typeof(TEnum)).GetDisplayDescription(value);
 
         #endregion
     }

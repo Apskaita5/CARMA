@@ -17,6 +17,9 @@ namespace A5Soft.CARMA.Application.Authorization.Sessions
     /// must survive restarts, implements its own (shared cache, persistent keys).</para>
     /// <para>Sliding expiration (<see cref="ISecurityConfiguration.SlidingExpiration"/>) issues a new ticket string,
     /// with the same identifier, on every call; a changed identity also gets a new ticket string, with its new stamp.</para>
+    /// <para>A session keeps the session id of the identity it is started with (<see cref="CarmaIdentity.SessionId"/>,
+    /// set by the session use cases), on every identity it gives out: a fetched-again identity has none of its own, so
+    /// the store keeps the id with the session. One started without an id gets a new one.</para>
     /// </remarks>
     [Service(ServiceLifetime.Singleton)]
     public interface IIdentityStore
@@ -42,7 +45,8 @@ namespace A5Soft.CARMA.Application.Authorization.Sessions
         /// <summary>
         /// Starts a session (login, entering or leaving a tenant, second factor provided).
         /// </summary>
-        /// <param name="identity">the user's identity as fetched for the tenant</param>
+        /// <param name="identity">the user's identity as fetched for the tenant, with the session id to keep
+        /// (<see cref="CarmaIdentity.SessionId"/>); a new one if it has none</param>
         /// <param name="tenantId">the tenant of the session; null for none</param>
         /// <param name="tenantPlugins">the plugins assigned to the tenant, validated</param>
         /// <param name="secondFactorPending">whether the second factor is still to be provided: a short session that

@@ -54,7 +54,10 @@ namespace A5Soft.CARMA.Application.UseCases.Session
 
             services.Lockout.RecordSuccess(key);
 
-            return await StartSessionAsync(services, identity.UserId, null, null, false).ConfigureAwait(false);
+            var session = await StartSessionAsync(services, identity.UserId, null, null, false)
+                .ConfigureAwait(false);
+            LogSessionEvent(session, "has provided the second factor");
+            return session;
         }
     }
 }
