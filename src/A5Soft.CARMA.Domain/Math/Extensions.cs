@@ -23,16 +23,20 @@ namespace A5Soft.CARMA.Domain.Math
         /// </summary>
         /// <param name="value">the value to round</param>
         /// <param name="digits">the rounding order</param>
-        /// <exception cref="ArgumentOutOfRangeException">Round order should be between 0 and 20.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">Round order should be between 0 and 28.</exception>
         /// <remarks>Implements custom AwayFromZero rounding for double values.
         /// Used for consistent rounding behaviour.</remarks>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static double AccountingRound(this double value, int digits)
         {
-            if (digits < 0 || digits > maxRoundingDigits)
+            // a decimal holds up to 28 decimal places (as the metadata conventions allow for decimal round orders)
+            if (digits < 0 || digits > 28)
                 throw new ArgumentOutOfRangeException(nameof(digits), digits,
-                    $"Round order value {digits} is invalid, should be in range 0 to {maxRoundingDigits}.");
+                    $"Round order value {digits} is invalid, should be in range 0 to 28.");
+
+            // NaN and infinities have nothing to round (and Math.Sign throws on NaN)
+            if (double.IsNaN(value) || double.IsInfinity(value)) return value;
 
             var sign = System.Math.Sign(value);
             value = System.Math.Abs(value);
@@ -58,7 +62,7 @@ namespace A5Soft.CARMA.Domain.Math
         /// <param name="digits">the rounding order</param>
         /// <exception cref="ArgumentOutOfRangeException">Round order should be between 0 and 15.</exception>
         /// <remarks>Equivalent to Decimal.Round(value, digits, MidpointRounding.AwayFromZero).
-        /// Used for consistent rounding behaviour.</remarks>   
+        /// Used for consistent rounding behaviour.</remarks>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static decimal AccountingRound(this decimal value, int digits)

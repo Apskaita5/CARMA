@@ -35,11 +35,12 @@ namespace A5Soft.CARMA.Domain
         {
             if (null == context) throw new ArgumentNullException(nameof(context));
 
+            // the managers first: setting the binding mode notifies the children manager
+            _brokenRules = new BrokenRulesManager<T>((T)this, context.ValidationProvider);
+            _childrenManager = new ChildrenManager<T>((T)this);
             BindingMode = context.BindingMode;
 
             Initialize();
-            _brokenRules = new BrokenRulesManager<T>((T)this, context.ValidationProvider);
-            _childrenManager = new ChildrenManager<T>((T)this);
         }
 
         /// <summary>
@@ -52,11 +53,12 @@ namespace A5Soft.CARMA.Domain
         {
             if (null == objectToCopy) throw new ArgumentNullException(nameof(objectToCopy));
 
+            // the managers first: setting the binding mode notifies the children manager
+            _brokenRules = objectToCopy.RulesManager.CreateForParent((T)this);
+            _childrenManager = new ChildrenManager<T>((T)this);
             BindingMode = objectToCopy.BindingMode;
 
             Initialize();
-            _brokenRules = objectToCopy._brokenRules.CreateForParent((T)this);
-            _childrenManager = new ChildrenManager<T>((T)this);
         }
 
         #endregion
@@ -84,7 +86,7 @@ namespace A5Soft.CARMA.Domain
         [NonSerialized]
         private BrokenRulesManager<T> _brokenRules;
         [NonSerialized]
-        private bool _suspendValidation = false;
+        private int _suspendValidation = 0;
 
 
         private BrokenRulesManager<T> RulesManager {
@@ -237,9 +239,15 @@ namespace A5Soft.CARMA.Domain
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         protected virtual void CheckPropertyRules(params string[] propertyNames)
         {
-            if (_suspendValidation) return;
             if (null == propertyNames || propertyNames.Length < 1)
                 throw new ArgumentNullException(nameof(propertyNames));
+
+            // suspended validation checks no rules, but bound controls still learn of the change
+            if (_suspendValidation > 0)
+            {
+                OnPropertiesChanged(propertyNames);
+                return;
+            }
 
             var affectedProps = new HashSet<string>(StringComparer.Ordinal);
             foreach (var propertyName in propertyNames)
@@ -402,14 +410,20 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <summary>
-        /// Called by a parent object to mark the child for deferred deletion.
+        /// Called by the list holding the child when the child is removed (marked deleted, for the repository to
+        /// delete it) or put back (no longer deleted).
         /// </summary>
-        internal void DeleteChild()
+        void IChildInternal.SetRemoved(bool removed)
         {
-            if (!this.IsChild)
-                throw new NotSupportedException("Method DeleteChild is not applicable for parent entity.");
-
-            MarkDeleted();
+            if (removed)
+            {
+                MarkDeleted();
+            }
+            else if (_isDeleted)
+            {
+                _isDeleted = false;
+                OnUnknownPropertyChanged();
+            }
         }
 
         #endregion
@@ -540,7 +554,7 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         protected override void OnNotifyPropertyChangingEnabledChanged()
         {
-            _childrenManager.OnBindingOptionsChanged();
+            _childrenManager?.OnBindingOptionsChanged();
         }
 
         /// <summary>
@@ -562,7 +576,7 @@ namespace A5Soft.CARMA.Domain
         /// e.g. loosing track of invoice items renders impossible to keep subtotals.</remarks>
         protected override void OnNotifyPropertyChangedEnabledChanged()
         {
-            _childrenManager.OnBindingOptionsChanged();
+            _childrenManager?.OnBindingOptionsChanged();
         }
 
         #endregion
@@ -723,7 +737,8 @@ namespace A5Soft.CARMA.Domain
         {
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
 
-            if ((ILookup<TRefValue>)oldValue != (ILookup<TRefValue>)newValue)
+            // by the entity referenced, not by instance: an equal lookup fetched again is no change
+            if (((ILookup<TRefValue>)oldValue)?.Id != ((ILookup<TRefValue>)newValue)?.Id)
             {
                 if (!CanWriteProperty(propertyName))
                 {
@@ -1634,7 +1649,7 @@ namespace A5Soft.CARMA.Domain
         /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
         /// (i.e. checks rules and raises binding event).</remarks>
         /// <returns>true if the property has been changed, otherwise false</returns>
-        protected virtual bool SetPropertyValue(string propertyName, ref decimal? oldValue, decimal? newValue, 
+        protected virtual bool SetPropertyValue(string propertyName, ref decimal? oldValue, decimal? newValue,
             int digits, Action postProcessing = null)
         {
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
@@ -1678,12 +1693,15 @@ namespace A5Soft.CARMA.Domain
         /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
         /// (i.e. checks rules and raises binding event).</remarks>
         /// <returns>true if the property has been changed, otherwise false</returns>
-        protected virtual bool SetPropertyValue(string propertyName, ref double oldValue, double newValue, 
+        protected virtual bool SetPropertyValue(string propertyName, ref double oldValue, double newValue,
             int digits, Action postProcessing = null)
         {
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (double.IsNaN(newValue) || double.IsInfinity(newValue)) throw new ArgumentException(
+                $"Property {propertyName} cannot be set to {newValue}: not a number.", nameof(newValue));
 
-            if (!oldValue.EqualsTo(newValue, digits))
+            // compared as stored: rounded, so that a value rounding to the stored one is no change
+            if (!oldValue.AccountingRound(digits).EqualsTo(newValue.AccountingRound(digits), digits))
             {
                 if (!CanWriteProperty(propertyName))
                 {
@@ -1718,14 +1736,19 @@ namespace A5Soft.CARMA.Domain
         /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
         /// (i.e. checks rules and raises binding event).</remarks>
         /// <returns>true if the property has been changed, otherwise false</returns>
-        protected virtual bool SetPropertyValue(string propertyName, ref double? oldValue, double? newValue, 
+        protected virtual bool SetPropertyValue(string propertyName, ref double? oldValue, double? newValue,
             int digits, Action postProcessing = null)
         {
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (newValue.HasValue && (double.IsNaN(newValue.Value) || double.IsInfinity(newValue.Value)))
+                throw new ArgumentException($"Property {propertyName} cannot be set to {newValue}: not a number.",
+                    nameof(newValue));
 
             if (!oldValue.HasValue && !newValue.HasValue) return false;
 
-            if (!oldValue.HasValue || !newValue.HasValue || !oldValue.Value.EqualsTo(newValue.Value, digits))
+            // compared as stored: rounded, so that a value rounding to the stored one is no change
+            if (!oldValue.HasValue || !newValue.HasValue ||
+                !oldValue.Value.AccountingRound(digits).EqualsTo(newValue.Value.AccountingRound(digits), digits))
             {
                 if (!CanWriteProperty(propertyName))
                 {
@@ -1936,6 +1959,7 @@ namespace A5Soft.CARMA.Domain
             Action postProcessing = null) 
             where TEnum : struct, IConvertible
         {
+            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
             if (!typeof(TEnum).IsEnum) throw new InvalidOperationException(
                 $"Method ApplyPropValue<T> only supports ENUM's while the type passed is {typeof(TEnum).FullName}.");
 
@@ -2007,16 +2031,16 @@ namespace A5Soft.CARMA.Domain
             public SuspendValidationInt(TC entity)
             {
                 _entity = entity ?? throw new ArgumentNullException(nameof(entity));
-                _entity._suspendValidation = true;
+                _entity._suspendValidation += 1;
             }
 
             private void Dispose(bool disposing)
             {
                 if (!disposedValue)
                 {
-                    if (disposing)
+                    if (disposing && _entity._suspendValidation > 0)
                     {
-                        _entity._suspendValidation = false;
+                        _entity._suspendValidation -= 1;
                     }
 
                     disposedValue = true;

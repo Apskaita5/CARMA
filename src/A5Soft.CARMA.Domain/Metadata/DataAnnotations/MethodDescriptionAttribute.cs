@@ -14,8 +14,8 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// (incl. inherited). They cannot be defined on business interfaces as their implementation are subject to the
     /// platform used (in rich entity models for winforms vs. javascript for web).</para>
     /// <para>Conventions: the declaring assembly declares <see cref="DisplayResourcesAttribute"/> (checked when the
-    /// metadata is built, <see cref="UnitTests.DomainConventions"/>); in every culture the resources hold
-    /// <see cref="NameMember"/> for the key (checked by <c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>).</para>
+    /// metadata is built, <see cref="Conventions.DomainConventions"/>); in every culture the resources hold
+    /// <see cref="NameMember"/> for the key (checked by <c>A5Soft.CARMA.Application.Conventions.CarmaConventions</c>).</para>
     /// </remarks>
     [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
     public sealed class MethodDescriptionAttribute : Attribute

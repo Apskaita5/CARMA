@@ -26,15 +26,18 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Creates a parent instance of the object.
         /// </summary>
-        /// <param name="validationEngineProvider">Validation engine to use for child items.</param>
+        /// <param name="context">an app execution context, for the children the list creates
+        /// (<see cref="ChildFactory"/>)</param>
         [DebuggerHidden]
         [DebuggerStepThrough]
-        public DomainBindingList(IValidationEngineProvider validationEngineProvider)
+        public DomainBindingList(IDomainContext context)
         {
-            Initialize();
+            _context = context ?? throw new ArgumentNullException(nameof(context));
+            _validationEngineProvider = context.ValidationProvider;
             this.AllowNew = true;
-            _validationEngineProvider = validationEngineProvider
-                ?? throw new ArgumentNullException(nameof(validationEngineProvider));
+            _bindingMode = context.BindingMode;
+
+            Initialize();
         }
 
         /// <summary>
@@ -42,20 +45,22 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         /// <param name="parent">a parent of the list</param>
         /// <param name="propertyName">a name of the parent entity property for the list</param>
-        /// <param name="validationEngineProvider">Validation engine to use for child items.</param>
+        /// <param name="context">an app execution context, for the children the list creates
+        /// (<see cref="ChildFactory"/>)</param>
         [DebuggerHidden]
         [DebuggerStepThrough]
-        public DomainBindingList(IDomainObject parent, string propertyName,
-            IValidationEngineProvider validationEngineProvider)
+        public DomainBindingList(IDomainObject parent, string propertyName, IDomainContext context)
         {
             if (null == parent) throw new ArgumentNullException(nameof(parent));
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
 
-            Initialize();
+            _context = context ?? throw new ArgumentNullException(nameof(context));
+            _validationEngineProvider = context.ValidationProvider;
             this.AllowNew = true;
-            _validationEngineProvider = validationEngineProvider
-                ?? throw new ArgumentNullException(nameof(validationEngineProvider));
+            _bindingMode = context.BindingMode;
             SetParent(parent, propertyName);
+
+            Initialize();
         }
 
         /// <summary>
@@ -63,7 +68,8 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         /// <param name="listToCopy">a list to copy</param>
         /// <param name="newParent">a (new) parent for the new list</param>
-        /// <param name="copyChildMethod">a method to copy children</param>
+        /// <param name="copyChildMethod">a method to copy children: returns a new instance
+        /// (a child belongs to one list only)</param>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public DomainBindingList(DomainBindingList<TChild> listToCopy, IDomainObject newParent,
@@ -72,11 +78,10 @@ namespace A5Soft.CARMA.Domain
             if (null == listToCopy) throw new ArgumentNullException(nameof(listToCopy));
             if (null == copyChildMethod) throw new ArgumentNullException(nameof(copyChildMethod));
 
-            Initialize();
-
             this.AllowNew = true;
+            _context = listToCopy._context;
             _validationEngineProvider = listToCopy._validationEngineProvider;
-            SetParent(newParent, _parentPropertyName);
+            SetParent(newParent, listToCopy._parentPropertyName);
 
             AddRange(listToCopy.Select(c => copyChildMethod(c)), false);
 
@@ -87,6 +92,8 @@ namespace A5Soft.CARMA.Domain
             this._notifyPropertyChangedEnabled = listToCopy._notifyPropertyChangedEnabled;
             this._notifyPropertyChangingEnabled = listToCopy._notifyPropertyChangingEnabled;
             this.ChildFactory = listToCopy.ChildFactory;
+
+            Initialize();
         }
 
         #endregion
@@ -107,14 +114,22 @@ namespace A5Soft.CARMA.Domain
 
         [NonSerialized]
         private IValidationEngineProvider _validationEngineProvider;
+        [NonSerialized]
+        private IDomainContext _context;
 
 
         protected IValidationEngineProvider ValidationEngineProvider => _validationEngineProvider;
 
+        /// <summary>
+        /// Gets the app execution context the list creates its children in (<see cref="ChildFactory"/>).
+        /// </summary>
+        protected IDomainContext Context => _context;
+
         /// <inheritdoc cref="ITrackState.SetValidationEngine" />
         public void SetValidationEngine(IValidationEngineProvider validationEngineProvider)
         {
-            _validationEngineProvider = validationEngineProvider;
+            _validationEngineProvider = validationEngineProvider
+                ?? throw new ArgumentNullException(nameof(validationEngineProvider));
             foreach (var statefulChild in this)
             {
                 statefulChild?.SetValidationEngine(validationEngineProvider);
@@ -370,10 +385,29 @@ namespace A5Soft.CARMA.Domain
 
         private void DeleteChild(TChild child)
         {
-            // add it to the deleted collection for storage
-            DeletedList.Add(child);
+            // the child is deleted; only a persisted one is kept for the repository to delete (a new one has nothing
+            // stored, and keeping it would leave the list dirty for good)
+            if (child is IChildInternal childInternal) childInternal.SetRemoved(true);
+            if (!(child is IPersisted persisted) || !persisted.IsNew) DeletedList.Add(child);
         }
-             
+
+        /// <summary>
+        /// Checks a child about to be added: not null, not in a list or a parent already; one removed before is put
+        /// back (no longer deleted).
+        /// </summary>
+        private void PrepareToAdd(TChild child)
+        {
+            if (null == child) throw new ArgumentNullException(nameof(child), "A list holds no null children.");
+
+            if (child is IChild withParent && null != withParent.Parent) throw new InvalidOperationException(
+                ReferenceEquals(withParent.Parent, this)
+                    ? $"Child {child} is in the list already."
+                    : $"Child {child} belongs to another parent: remove it there first, or add a copy.");
+
+            _deletedList?.Remove(child);
+            if (child.IsDeleted && child is IChildInternal childInternal) childInternal.SetRemoved(false);
+        }
+
         /// <summary>
         /// Returns true if the internal deleted list contains the specified child object.
         /// </summary>
@@ -406,7 +440,7 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         protected virtual TChild CreateNewChild()
         {
-            if (null != ChildFactory) return ChildFactory.CreateNew(_parent, _validationEngineProvider);
+            if (null != ChildFactory) return ChildFactory.CreateNew(_parent, _context);
             throw new NotSupportedException(
                 $"AddNewCore is not supported by {this.GetType().FullName} (CreateNewChild not implemented, ChildFactory not set)");
         }
@@ -539,14 +573,7 @@ namespace A5Soft.CARMA.Domain
 
             if (index == 0) return;
 
-            base.RemoveItem(index);
-            base.InsertItem(index - 1, item);
-
-            if (RaiseListChangedEvents)
-            {
-                OnCollectionChanged(new NotifyCollectionChangedEventArgs(
-                    NotifyCollectionChangedAction.Move, item, index - 1, index));
-            }
+            Swap(index, index - 1);
         }
 
         /// <summary>
@@ -563,13 +590,29 @@ namespace A5Soft.CARMA.Domain
 
             if (index == this.Count - 1) return;
 
-            base.RemoveItem(index);
-            base.InsertItem(index + 1, item);
+            Swap(index, index + 1);
+        }
+
+        /// <summary>
+        /// Swaps two items in place (no removal, so that it works when <see cref="BindingList{T}.AllowRemove"/> is
+        /// false), and raises a single move.
+        /// </summary>
+        private void Swap(int index, int newIndex)
+        {
+            var item = this[index];
+            var other = this[newIndex];
+
+            using (SuppressListChangedEvents)
+            {
+                base.SetItem(newIndex, item);
+                base.SetItem(index, other);
+            }
 
             if (RaiseListChangedEvents)
             {
+                OnListChanged(new ListChangedEventArgs(ListChangedType.ItemMoved, newIndex, index));
                 OnCollectionChanged(new NotifyCollectionChangedEventArgs(
-                    NotifyCollectionChangedAction.Move, item, index + 1, index));
+                    NotifyCollectionChangedAction.Move, item, newIndex, index));
             }
         }
 
@@ -607,28 +650,33 @@ namespace A5Soft.CARMA.Domain
         /// the entire range instead of ListChangedType.ItemAdded events for each item added.</param>
         public void AddRange(IEnumerable<TChild> range, bool raiseResetEvent = false)
         {
+            if (null == range) throw new ArgumentNullException(nameof(range));
+
+            // enumerated once
+            var items = range.ToList();
+
             if (raiseResetEvent)
             {
-                var newIndex = this.Count;
                 using (SuppressListChangedEvents)
                 {
-                    foreach (var element in range)
+                    foreach (var element in items)
                         this.Add(element);  // Add invokes InsertItem
                 }
 
+                // a reset: the binding and collection views of several items added at once
                 if (RaiseListChangedEvents)
                 {
-                    OnListChanged(new ListChangedEventArgs(ListChangedType.Reset, newIndex));
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, range));
+                    OnListChanged(new ListChangedEventArgs(ListChangedType.Reset, -1));
+                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
                 }
             }
             else
             {
-                foreach (var element in range)
+                foreach (var element in items)
                     this.Add(element);  // Add invokes InsertItem
             }
         }
-                
+
         /// <summary>
         /// Invoked when an item is inserted into the list.
         /// </summary>
@@ -636,6 +684,8 @@ namespace A5Soft.CARMA.Domain
         /// <param name="item">Reference to new item.</param>
         protected override void InsertItem(int index, TChild item)
         {
+            PrepareToAdd(item);
+
             base.InsertItem(index, item);
 
             OnAddEventHooks(item);
@@ -652,27 +702,25 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         /// <param name="index">The zero-based index of the item to replace.</param>
         /// <param name="item">
-        /// The new value for the item at the specified index. 
-        /// The value can be null for reference types.
+        /// The new value for the item at the specified index.
         /// </param>
         /// <remarks></remarks>
         protected override void SetItem(int index, TChild item)
         {
             if (ReferenceEquals(this[index], item)) return;
 
+            PrepareToAdd(item);
+
             var child = this[index];
             if (null != child)
             {
-                if (child is IChildInternal ciOld) ciOld.SetParent(null, null);
                 OnRemoveEventHooks(child);
                 DeleteChild(child);
+                if (child is IChildInternal ciOld) ciOld.SetParent(null, null);
             }
 
-            if (null != item)
-            {
-                OnAddEventHooks(item);
-                if (item is IChildInternal ciNew) ciNew.SetParent(this, null);
-            }
+            OnAddEventHooks(item);
+            if (item is IChildInternal ciNew) ciNew.SetParent(this, null);
 
             base.SetItem(index, item);
 
@@ -697,50 +745,40 @@ namespace A5Soft.CARMA.Domain
             if (!typeof(IDomainEntity<TChild>).IsAssignableFrom(typeof(TChild))) throw new InvalidOperationException(
                 $"Can only merge domain object lists for children that implement IDomainEntity while {typeof(TChild).FullName} does not.");
 
-            bool found;
+            var own = this.Cast<IDomainEntity<TChild>>()
+                .Where(c => !c.IsNew && null != c.Id)
+                .ToDictionary(c => c.Id, c => (TChild)c);
+            var given = new HashSet<DomainEntityIdentity<TChild>>();
+
+            foreach (var iChild in childrenByInterface)
+            {
+                if (null == iChild) throw new ArgumentException("The children to merge include a null.",
+                    nameof(childrenByInterface));
+                if (iChild.IsNew || null == iChild.Id) continue;
+
+                if (!own.ContainsKey(iChild.Id)) throw new InvalidOperationException(
+                    $"The children to merge include {iChild.Id}, which is not a child of this list.");
+                if (!given.Add(iChild.Id)) throw new InvalidOperationException(
+                    $"The children to merge include {iChild.Id} more than once.");
+            }
 
             for (int i = this.Count-1; i > -1; i--)
             {
-                found = false;
+                var currentAtIndex = ((IDomainEntity<TChild>)this[i]);
+                var source = currentAtIndex.IsNew || null == currentAtIndex.Id ?
+                    default : childrenByInterface.FirstOrDefault(c => c.Id == currentAtIndex.Id);
 
-                foreach (var iChild in childrenByInterface)
-                {
-                    if (((IDomainEntity<TChild>)this[i]).Id == iChild.Id)
-                    {
-                        mergeChild(this[i], iChild);
-                        found = true;
-                        break;
-                    }
-                }
-
-                if (!found && this.AllowRemove)
-                {
-                    RemoveAt(i);
-                }
+                if (null != source) mergeChild(this[i], source);
+                else if (this.AllowRemove) RemoveAt(i);
             }
 
+            // new children
             if (this.AllowNew)
             {
-                foreach (var iChild in childrenByInterface)
+                foreach (var iChild in childrenByInterface.Where(c => c.IsNew))
                 {
-                    found = false;
-                    if (!iChild.IsNew)
-                    {
-                        foreach (IDomainEntity<TChild> child in this)
-                        {
-                            if (child.Id == iChild.Id)
-                            {
-                                found = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (!found)
-                    {
-                        var newItem = this.AddNew();
-                        mergeChild(newItem, iChild);
-                    }
+                    var newItem = this.AddNew();
+                    mergeChild(newItem, iChild);
                 }
             }
         }
@@ -961,6 +999,12 @@ namespace A5Soft.CARMA.Domain
 
             return string.Empty;
         }
+
+        /// <summary>
+        /// NoP implementaion.
+        /// </summary>
+        void IChildInternal.SetRemoved(bool removed)
+        {}
 
         #endregion
 

@@ -8,7 +8,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// level defaults.
     /// </summary>
     /// <remarks>
-    /// Conventions (checked when the metadata is built and by <see cref="UnitTests.DomainConventions"/>): only on list
+    /// Conventions (checked when the metadata is built and by <see cref="Conventions.DomainConventions"/>): only on list
     /// items, i.e. query result items (<see cref="QueryResultItemBase"/>) and domain objects that are not lookups
     /// (child entities in a <see cref="DomainBindingList{TChild}"/>); the operations are applicable to the property's data kind
     /// (<see cref="DataKindExtensions.GetApplicableListOperations"/>), as is the summary

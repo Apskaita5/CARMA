@@ -15,13 +15,13 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// concrete (final) business entity (class) or on a business entity interface used for business metadata
     /// (that inherits <see cref="IDomainObject"/>). A type without its own takes the one of the most specific of its
     /// domain object interfaces (incl. inherited ones) that declares it; several unrelated interfaces declaring one is
-    /// a convention violation (<see cref="UnitTests.DomainConventions"/>).</para>
+    /// a convention violation (<see cref="Conventions.DomainConventions"/>).</para>
     /// <para>Conventions: every type shown to a user carries it; the declaring assembly declares
     /// <see cref="DisplayResourcesAttribute"/> (checked when the metadata is built,
-    /// <see cref="UnitTests.DomainConventions"/>); in every culture the resources hold <see cref="NameForNewMember"/>
+    /// <see cref="Conventions.DomainConventions"/>); in every culture the resources hold <see cref="NameForNewMember"/>
     /// for the key, and <see cref="NameForOldMember"/> as well for an entity type, i.e. one with an identity
     /// (<see cref="IDomainEntity{T}"/>); singletons, query results, lookups, criteria and command parameters need
-    /// only NameForNew (checked by <c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>).</para>
+    /// only NameForNew (checked by <c>A5Soft.CARMA.Application.Conventions.CarmaConventions</c>).</para>
     /// </remarks>
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface,
         AllowMultiple = false, Inherited = false)]

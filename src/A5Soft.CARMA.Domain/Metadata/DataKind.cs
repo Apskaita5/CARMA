@@ -11,7 +11,7 @@ namespace A5Soft.CARMA.Domain.Metadata
     /// DateTime(Offset) → <see cref="DateTime"/>, TimeSpan → <see cref="Duration"/>, lookup → <see cref="Lookup"/>,
     /// FileContent → <see cref="File"/>, DomainBindingList → <see cref="ChildList"/>, other domain object →
     /// <see cref="Child"/>; anything else → <see cref="Other"/>.</para>
-    /// <para>Conventions (checked by <see cref="UnitTests.DomainConventions"/>): a declared kind must be compatible
+    /// <para>Conventions (checked by <see cref="Conventions.DomainConventions"/>): a declared kind must be compatible
     /// with the property type (<see cref="DataKindExtensions.IsCompatibleWith"/>).</para>
     /// </remarks>
     public enum DataKind

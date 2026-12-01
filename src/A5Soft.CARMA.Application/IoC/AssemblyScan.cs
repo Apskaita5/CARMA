@@ -15,7 +15,7 @@ using A5Soft.CARMA.Application.Navigation.UserMenus;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Events;
 using A5Soft.CARMA.Domain.IoC;
-using A5Soft.CARMA.Domain.UnitTests;
+using A5Soft.CARMA.Domain.Conventions;
 
 namespace A5Soft.CARMA.Application.IoC
 {
@@ -24,11 +24,11 @@ namespace A5Soft.CARMA.Application.IoC
     /// the life of the assembly: service implementations, associated health checks, and external services (for DI),
     /// remote service interfaces (for the data portal), lookup types (for the generic lookup allowlist),
     /// configuration types (for the app configuration), unmanaged assemblies (for loading) and the types subject to the
-    /// domain metadata conventions (for <see cref="UnitTests.CarmaConventions"/>).
+    /// domain metadata conventions (for <see cref="Conventions.CarmaConventions"/>).
     /// </summary>
     /// <remarks>
     /// <para>One scan serves <see cref="IoCManagerBase"/>, the app configuration and
-    /// <see cref="UnitTests.CarmaConventions"/>, so an assembly's types are enumerated once however
+    /// <see cref="Conventions.CarmaConventions"/>, so an assembly's types are enumerated once however
     /// many of them use it. An application with 10–20k use cases pays for it once.</para>
     /// <para>Scans are kept in a <see cref="ConditionalWeakTable{TKey,TValue}"/>, so a plugin assembly
     /// loaded into a collectible load context can still be unloaded.</para>
@@ -51,6 +51,7 @@ namespace A5Soft.CARMA.Application.IoC
         private AssemblyScan(string source, IEnumerable<Type> types, bool forAssembly)
         {
             Source = source;
+            Types = types.ToList();
 
             var implementations = new List<ApplicationServiceInfo>();
             var healthChecks = new List<ApplicationServiceInfo>();
@@ -71,7 +72,7 @@ namespace A5Soft.CARMA.Application.IoC
             var enumTypes = new List<Type>();
             IAssemblyDependencies dependencies = null;
 
-            foreach (var type in types)
+            foreach (var type in Types)
             {
                 if (type.IsInterface && (type.IsDefined(typeof(UseCaseAttribute), false)
                     || type.IsDefined(typeof(LocalUseCaseAttribute), false))) useCaseInterfaces.Add(type);
@@ -141,6 +142,7 @@ namespace A5Soft.CARMA.Application.IoC
         private AssemblyScan(string source, IReadOnlyList<AssemblyScan> scans)
         {
             Source = source;
+            Types = scans.SelectMany(s => s.Types).ToList();
 
             ServiceImplementations = scans.SelectMany(s => s.ServiceImplementations).ToList();
             HealthChecks = scans.SelectMany(s => s.HealthChecks).ToList();
@@ -173,6 +175,9 @@ namespace A5Soft.CARMA.Application.IoC
 
         /// <summary>Gets a description of what was scanned, for messages.</summary>
         public string Source { get; }
+
+        /// <summary>Gets every type scanned (for a plugin, its library's and its parts').</summary>
+        public IReadOnlyList<Type> Types { get; }
 
         /// <summary>Gets the concrete classes marked with <see cref="DefaultServiceImplementationAttribute"/>.</summary>
         public IReadOnlyList<ApplicationServiceInfo> ServiceImplementations { get; }
@@ -337,6 +342,21 @@ namespace A5Soft.CARMA.Application.IoC
 
             return PluginCache.GetValue(plugin.Assembly, a => new AssemblyScan(a.FullName,
                 plugin.Assemblies.Select(Of).ToList()));
+        }
+
+        /// <summary>
+        /// Gets the scan of several assemblies checked together by the conventions, as one: the assembly's own scan for
+        /// a single one; otherwise their scans merged, not cached.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">some types cannot be loaded; or two of the assemblies have
+        /// types of the same wire name, or implement the same remote service</exception>
+        internal static AssemblyScan Of(IReadOnlyList<Assembly> assemblies)
+        {
+            if (null == assemblies) throw new ArgumentNullException(nameof(assemblies));
+            if (assemblies.Count == 1) return Of(assemblies[0]);
+
+            return new AssemblyScan(string.Join(", ", assemblies.Select(a => a.GetName().Name)),
+                assemblies.Select(Of).ToList());
         }
 
         /// <summary>

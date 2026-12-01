@@ -11,7 +11,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// calculated property, so a GUI reevaluates the visibility when it changes
     /// (<see cref="IPropertyMetadata.VisibilityDependsOn"/>). Visibility is independent of a rule's enabled state: a
     /// rule may be disabled for a visible property and vice versa, so each declares its own condition.</para>
-    /// <para>Conventions (checked when the metadata is built and by <see cref="UnitTests.DomainConventions"/>): the
+    /// <para>Conventions (checked when the metadata is built and by <see cref="Conventions.DomainConventions"/>): the
     /// property named is an instance property of the entity (public or not), of type bool, and not the property
     /// itself.</para>
     /// </remarks>

@@ -4,7 +4,7 @@ using A5Soft.CARMA.Application.Navigation.Actions;
 using A5Soft.CARMA.Application.Navigation.Actions.Model;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Metadata;
-using A5Soft.CARMA.Domain.UnitTests;
+using A5Soft.CARMA.Domain.Conventions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -18,7 +18,7 @@ namespace A5Soft.CARMA.Application.Navigation.UserMenus.Model
     /// to the container. Immutable.
     /// </summary>
     /// <remarks>
-    /// Startup refuses (and <c>UnitTests.CarmaConventions</c> reports for an assembly):
+    /// Startup refuses (and <c>Conventions.CarmaConventions</c> reports for an assembly):
     /// <list type="bullet">
     /// <item>more than one definition; a definition without a public parameterless constructor, or whose <c>Build</c>
     /// throws (e.g. a second profile);</item>

@@ -8,14 +8,15 @@ using A5Soft.CARMA.Domain.Reflection;
 using A5Soft.CARMA.Domain.Rules.DataAnnotations;
 using A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods;
 
-namespace A5Soft.CARMA.Domain.UnitTests
+namespace A5Soft.CARMA.Domain.Conventions
 {
     /// <summary>
     /// Checks the conventions of the metadata declarations of a single domain type or enum: declarations that compile
     /// but would fail or mislead later. Used at run time by the default metadata provider (every type and enum is
-    /// checked once, when its metadata is built, which throws on a violation) and by
-    /// <c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>, which runs them for every type of an assembly
-    /// (unit tests and plugins at startup) and adds the assembly wide checks (resources).
+    /// checked once, when its metadata is built, which throws on a violation), and in unit tests by the rule
+    /// <see cref="CarmaRules.DomainMetadata"/>: over a domain-only assembly through <see cref="Validate(Assembly, ConventionOptions)"/>, over any
+    /// assembly through <c>A5Soft.CARMA.Application.Conventions.CarmaConventions</c>, which adds the application's
+    /// rules (resources, use cases, services etc.).
     /// </summary>
     /// <remarks>
     /// <para>Checked per type (<see cref="ValidateType"/>, <see cref="ValidateEnum"/>):</para>
@@ -46,6 +47,134 @@ namespace A5Soft.CARMA.Domain.UnitTests
     {
         private const string ForeignDisplayAttribute = "System.ComponentModel.DataAnnotations.DisplayAttribute";
 
+        #region Rules
+
+        /// <summary>
+        /// Gets the domain layer's built-in rules (<see cref="CarmaRules.DomainMetadata"/>).
+        /// </summary>
+        public static IReadOnlyList<IConventionRule> Rules { get; } = new IConventionRule[] { new DomainMetadataRule() };
+
+        /// <summary>
+        /// Checks a domain-only assembly against the domain rules (<see cref="Rules"/>), the options' own rules and those
+        /// it declares (<see cref="ConventionRuleAttribute"/>), as in unit tests. An assembly with application types (use cases, services) is checked by
+        /// <c>A5Soft.CARMA.Application.Conventions.CarmaConventions.Validate</c> instead, which runs these rules too.
+        /// </summary>
+        /// <param name="assembly">the assembly</param>
+        /// <param name="options">the options of the run; null for the defaults</param>
+        /// <returns>the violations found</returns>
+        /// <exception cref="InvalidOperationException">two rules have the same name, or a security rule is disabled;
+        /// or some types of the assembly cannot be loaded</exception>
+        public static ConventionReport Validate(Assembly assembly, ConventionOptions options = null)
+        {
+            if (null == assembly) throw new ArgumentNullException(nameof(assembly));
+            return Validate(new[] { assembly }, options);
+        }
+
+        /// <summary>
+        /// Checks domain-only assemblies together against the domain rules (<see cref="Rules"/>), the options' own
+        /// rules and those the assemblies declare (<see cref="FindRules"/>), as in unit tests (see
+        /// <see cref="Validate(Assembly, ConventionOptions)"/>).
+        /// </summary>
+        /// <param name="assemblies">the assemblies (duplicates are checked once)</param>
+        /// <param name="options">the options of the run; null for the defaults</param>
+        /// <returns>the violations found</returns>
+        /// <exception cref="ArgumentException">no assembly is given</exception>
+        /// <exception cref="InvalidOperationException">two rules have the same name, a security rule is disabled, or a
+        /// rule declared is not valid; or some types of an assembly cannot be loaded</exception>
+        public static ConventionReport Validate(IEnumerable<Assembly> assemblies, ConventionOptions options = null)
+        {
+            options = options ?? new ConventionOptions();
+            var context = ConventionContext.For(assemblies, options);
+            var declared = FindRules(context.Assemblies);
+            return Run(context.Description, context,
+                options.Select(Rules, ConventionScope.UnitTest, declared), declared);
+        }
+
+        /// <summary>
+        /// Finds the rules the assemblies declare (<see cref="ConventionRuleAttribute"/>) and creates one instance of
+        /// each.
+        /// </summary>
+        /// <param name="assemblies">the assemblies</param>
+        /// <returns>the rules, in the assemblies' and their types' order</returns>
+        /// <exception cref="InvalidOperationException">a class marked as a rule is not a concrete
+        /// <see cref="IConventionRule"/> with a public parameterless constructor, or cannot be created; or some types of
+        /// an assembly cannot be loaded</exception>
+        public static IReadOnlyList<IConventionRule> FindRules(IEnumerable<Assembly> assemblies)
+        {
+            if (null == assemblies) throw new ArgumentNullException(nameof(assemblies));
+
+            var result = new List<IConventionRule>();
+            var errors = new List<string>();
+            foreach (var assembly in assemblies.Where(a => null != a).Distinct())
+            {
+                foreach (var type in ConventionContext.GetTypes(assembly)
+                    .Where(t => t.IsDefined(typeof(ConventionRuleAttribute), false)))
+                {
+                    if (type.IsAbstract || type.ContainsGenericParameters || !typeof(IConventionRule).IsAssignableFrom(type)
+                        || null == type.GetConstructor(Type.EmptyTypes))
+                    {
+                        errors.Add($"{type.FullName} is marked [ConventionRule], but is not a concrete " +
+                            $"{nameof(IConventionRule)} with a public parameterless constructor");
+                        continue;
+                    }
+
+                    try
+                    {
+                        result.Add((IConventionRule)Activator.CreateInstance(type));
+                    }
+                    catch (TargetInvocationException ex)
+                    {
+                        errors.Add($"{type.FullName} cannot be created: {(ex.InnerException ?? ex).Message}");
+                    }
+                }
+            }
+
+            if (errors.Count > 0) throw new InvalidOperationException(
+                $"Convention rules cannot be found: {string.Join("; ", errors)}.");
+            return result;
+        }
+
+        /// <summary>
+        /// Runs rules over a context, each in turn, and reports their violations of the options' least severity, and
+        /// those suppressed. A rule that throws is reported as its own violation, so that one faulty rule does not hide
+        /// the others. In unit tests, the suppressions are checked afterwards (<see cref="CarmaRules.UnusedSuppression"/>;
+        /// a plugin's suppression of a security rule).
+        /// </summary>
+        /// <param name="subject">what is checked, for the messages (e.g. <see cref="ConventionContext.Description"/>)</param>
+        /// <param name="context">the context</param>
+        /// <param name="rules">the rules</param>
+        /// <param name="declared">the rules known to the run but not run, e.g. those the assemblies declare for another
+        /// scope (<see cref="FindRules"/>), so that a suppression of one is not taken as naming no known rule; null for
+        /// none</param>
+        public static ConventionReport Run(string subject, ConventionContext context, IEnumerable<IConventionRule> rules,
+            IEnumerable<IConventionRule> declared = null)
+        {
+            if (null == context) throw new ArgumentNullException(nameof(context));
+            if (null == rules) throw new ArgumentNullException(nameof(rules));
+
+            var ran = new List<string>();
+            foreach (var rule in rules.Where(r => null != r))
+            {
+                ran.Add(rule.Name);
+                try
+                {
+                    rule.Check(context);
+                }
+                catch (Exception ex)
+                {
+                    context.Report(rule, rule.GetType(), string.Empty,
+                        $"the rule failed: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+
+            context.CheckSuppressions(ran, (declared ?? Enumerable.Empty<IConventionRule>())
+                .Where(r => null != r).Select(r => r.Name));
+
+            return new ConventionReport(subject,
+                context.Violations.Where(v => v.Severity <= context.Options.MinimumSeverity), context.Suppressed);
+        }
+
+        #endregion
 
         #region Declarations
 
@@ -67,21 +196,21 @@ namespace A5Soft.CARMA.Domain.UnitTests
 
             var classDescription = EntityMetadata.FindClassDescription(type, out var classDeclaredOn,
                 out var ambiguousClassDescriptions);
-            if (null != classDescription) CheckResources(type, string.Empty, classDeclaredOn.Assembly, violations);
+            if (null != classDescription) CheckResources(type, null, string.Empty, classDeclaredOn.Assembly, violations);
             if (ambiguousClassDescriptions.Count > 0) violations.Add(new ConventionViolation(type, string.Empty,
                 "inherits [ClassDescription] from unrelated interfaces " +
                 $"({string.Join(", ", ambiguousClassDescriptions.Select(t => t.Name))}): declare its own"));
 
             var useCaseDescription = UseCaseMetadata.FindDescription(type, out var useCaseDeclaredOn,
                 out var ambiguousUseCaseDescriptions);
-            if (null != useCaseDescription) CheckResources(type, string.Empty, useCaseDeclaredOn.Assembly, violations);
+            if (null != useCaseDescription) CheckResources(type, null, string.Empty, useCaseDeclaredOn.Assembly, violations);
             if (ambiguousUseCaseDescriptions.Count > 0) violations.Add(new ConventionViolation(type, string.Empty,
                 "inherits [UseCaseDescription] from unrelated interfaces " +
                 $"({string.Join(", ", ambiguousUseCaseDescriptions.Select(t => t.Name))}): declare its own"));
 
             foreach (var method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public)
                 .Where(m => m.IsDefined(typeof(MethodDescriptionAttribute), true)))
-                CheckResources(type, method.Name, (method.DeclaringType ?? type).Assembly, violations);
+                CheckResources(type, method, method.Name, (method.DeclaringType ?? type).Assembly, violations);
 
             var properties = EntityMetadata.GetRelevantProperties(type);
             var propertyNames = new HashSet<string>(properties.Select(p => p.Name), StringComparer.Ordinal);
@@ -92,7 +221,7 @@ namespace A5Soft.CARMA.Domain.UnitTests
 
             foreach (var ignored in type.GetPublicProperties(p => !propertyNames.Contains(p.Name)))
             {
-                if (HasMetadataAttribute(ignored)) violations.Add(new ConventionViolation(type, ignored.Name,
+                if (HasMetadataAttribute(ignored)) violations.Add(new ConventionViolation(type, ignored, ignored.Name,
                     "is ignored by metadata ([IgnorePropertyMetadata]), so its metadata attributes have no effect"));
             }
 
@@ -114,7 +243,7 @@ namespace A5Soft.CARMA.Domain.UnitTests
             var violations = new List<ConventionViolation>();
             if (enumType.GetFields(BindingFlags.Public | BindingFlags.Static)
                 .Any(f => f.IsDefined(typeof(DisplayAttribute), false)))
-                CheckResources(enumType, string.Empty, enumType.Assembly, violations);
+                CheckResources(enumType, null, string.Empty, enumType.Assembly, violations);
 
             return violations;
         }
@@ -124,12 +253,13 @@ namespace A5Soft.CARMA.Domain.UnitTests
             var path = property.Name;
 
             if (property.GetCustomAttributes(true).Any(a => a.GetType().FullName == ForeignDisplayAttribute))
-                violations.Add(new ConventionViolation(type, path, "carries System.ComponentModel.DataAnnotations." +
+                violations.Add(new ConventionViolation(type, property, path, "carries System.ComponentModel.DataAnnotations." +
                     "DisplayAttribute, which CARMA ignores: use A5Soft.CARMA.Domain.Metadata.DataAnnotations.DisplayAttribute"));
 
             var display = property.GetCustomAttributeWithInheritance<DisplayAttribute>(out var displayDeclaredOn);
             if (null != display)
-                CheckResources(type, path, (displayDeclaredOn.DeclaringType ?? property.DeclaringType).Assembly, violations);
+                CheckResources(type, property, path, (displayDeclaredOn.DeclaringType ?? property.DeclaringType).Assembly,
+                    violations);
 
             var dataKind = property.GetCustomAttributeWithInheritance<DataKindAttribute>();
             var kind = dataKind?.Kind ?? DataKindExtensions.InferFrom(property.PropertyType);
@@ -142,11 +272,11 @@ namespace A5Soft.CARMA.Domain.UnitTests
             if (null != visibleWhen)
             {
                 var condition = PropertyMetadata.FindInstanceProperty(type, visibleWhen.ConditionProperty);
-                if (null == condition) violations.Add(new ConventionViolation(type, path,
+                if (null == condition) violations.Add(new ConventionViolation(type, property, path,
                     $"[VisibleWhen] names {visibleWhen.ConditionProperty}, which is not an instance property of the entity"));
-                else if (condition.PropertyType != typeof(bool)) violations.Add(new ConventionViolation(type, path,
+                else if (condition.PropertyType != typeof(bool)) violations.Add(new ConventionViolation(type, property, path,
                     $"[VisibleWhen] names {condition.Name}, which is not of type bool"));
-                else if (condition.Name == property.Name) violations.Add(new ConventionViolation(type, path,
+                else if (condition.Name == property.Name) violations.Add(new ConventionViolation(type, property, path,
                     "[VisibleWhen] names the property itself"));
             }
 
@@ -157,7 +287,7 @@ namespace A5Soft.CARMA.Domain.UnitTests
             }
             catch (Exception ex)
             {
-                violations.Add(new ConventionViolation(type, path,
+                violations.Add(new ConventionViolation(type, property, path,
                     $"has an invalid validation attribute: {(ex.InnerException ?? ex).Message}"));
                 return;
             }
@@ -165,7 +295,7 @@ namespace A5Soft.CARMA.Domain.UnitTests
             if (kind != DataKind.Lookup && kind != DataKind.Enum)
             {
                 foreach (var rule in rules.Where(r => typeof(IAllowedValuesRule).IsAssignableFrom(r.RuleType)))
-                    violations.Add(new ConventionViolation(type, path, $"has an allowed values rule " +
+                    violations.Add(new ConventionViolation(type, property, path, $"has an allowed values rule " +
                         $"({rule.RuleType.Name}), but is neither a lookup nor an enum"));
             }
 
@@ -175,7 +305,7 @@ namespace A5Soft.CARMA.Domain.UnitTests
                 foreach (var rule in rules)
                 {
                     var digits = GetSignificantDigits(rule);
-                    if (null != digits && digits.Value != expected) violations.Add(new ConventionViolation(type, path,
+                    if (null != digits && digits.Value != expected) violations.Add(new ConventionViolation(type, property, path,
                         $"rounds to {dataKind.RoundOrder} decimal places, but rule {rule.GetType().Name} evaluates " +
                         $"{digits} significant digits: use the same app level constant for both"));
                 }
@@ -188,27 +318,27 @@ namespace A5Soft.CARMA.Domain.UnitTests
             var path = property.Name;
 
             if (!dataKind.Kind.IsCompatibleWith(property.PropertyType))
-                violations.Add(new ConventionViolation(type, path, $"declares data kind {dataKind.Kind}, " +
+                violations.Add(new ConventionViolation(type, property, path, $"declares data kind {dataKind.Kind}, " +
                     $"which is not compatible with its type {property.PropertyType.Name}"));
 
             if (null != dataKind.RoundOrder)
             {
                 if (!dataKind.Kind.SupportsRoundOrder())
-                    violations.Add(new ConventionViolation(type, path,
+                    violations.Add(new ConventionViolation(type, property, path,
                         $"declares a round order, which is not applicable to data kind {dataKind.Kind}"));
                 else
                 {
                     var max = DataKindExtensions.GetMaxRoundOrder(property.PropertyType);
                     if (dataKind.RoundOrder < 0 || dataKind.RoundOrder > max)
-                        violations.Add(new ConventionViolation(type, path,
+                        violations.Add(new ConventionViolation(type, property, path,
                             $"declares round order {dataKind.RoundOrder}, out of range 0..{max}"));
                 }
             }
 
             if (dataKind.Lines < 0)
-                violations.Add(new ConventionViolation(type, path, "declares a negative line count"));
+                violations.Add(new ConventionViolation(type, property, path, "declares a negative line count"));
             else if (dataKind.Lines > 0 && !dataKind.Kind.SupportsLines())
-                violations.Add(new ConventionViolation(type, path,
+                violations.Add(new ConventionViolation(type, property, path,
                     $"declares a line count, which is not applicable to data kind {dataKind.Kind}"));
         }
 
@@ -217,16 +347,16 @@ namespace A5Soft.CARMA.Domain.UnitTests
         {
             var path = property.Name;
 
-            if (!IsListItemCandidate(type)) violations.Add(new ConventionViolation(type, path, "declares [ListColumn], " +
+            if (!IsListItemCandidate(type)) violations.Add(new ConventionViolation(type, property, path, "declares [ListColumn], " +
                 "but the type is not a list item (a query result item or a child domain object)"));
 
             var notApplicable = listColumn.Operations & ~kind.GetApplicableListOperations();
             if (notApplicable != ListOperations.None)
-                violations.Add(new ConventionViolation(type, path,
+                violations.Add(new ConventionViolation(type, property, path,
                     $"declares list operations {notApplicable}, which are not applicable to data kind {kind}"));
 
             if (!kind.SupportsSummary(listColumn.Summary))
-                violations.Add(new ConventionViolation(type, path,
+                violations.Add(new ConventionViolation(type, property, path,
                     $"declares summary {listColumn.Summary}, which is not applicable to data kind {kind}"));
         }
 
@@ -260,11 +390,11 @@ namespace A5Soft.CARMA.Domain.UnitTests
 
         #region Helpers
 
-        private static void CheckResources(Type subject, string path, Assembly assembly,
+        private static void CheckResources(Type subject, MemberInfo member, string path, Assembly assembly,
             List<ConventionViolation> violations)
         {
             var error = ResourceResolver.GetConfigurationError(assembly);
-            if (null != error) violations.Add(new ConventionViolation(subject, path, error));
+            if (null != error) violations.Add(new ConventionViolation(subject, member, path, error));
         }
 
         private static bool HasMetadataAttribute(PropertyInfo property)

@@ -9,7 +9,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// column.
     /// </summary>
     /// <remarks>
-    /// Conventions (checked when the metadata is built and by <see cref="UnitTests.DomainConventions"/>): only on
+    /// Conventions (checked when the metadata is built and by <see cref="Conventions.DomainConventions"/>): only on
     /// lookups (<see cref="ILookup{T}"/>); every member is a public instance property of the lookup that is not ignored
     /// by metadata, named by <c>nameof</c>; no member is listed twice.
     /// </remarks>

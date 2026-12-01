@@ -4,7 +4,7 @@ using A5Soft.CARMA.Application.Navigation.Actions.Model;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Files;
 using A5Soft.CARMA.Domain.Metadata;
-using A5Soft.CARMA.Domain.UnitTests;
+using A5Soft.CARMA.Domain.Conventions;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -19,7 +19,7 @@ namespace A5Soft.CARMA.Application.Navigation.Actions
     /// at startup and added to the container. Immutable.
     /// </summary>
     /// <remarks>
-    /// Startup refuses (and <c>UnitTests.CarmaConventions</c> reports for an assembly):
+    /// Startup refuses (and <c>Conventions.CarmaConventions</c> reports for an assembly):
     /// <list type="bullet">
     /// <item>a declaration without a public parameterless constructor, or one whose <c>Declare</c> throws (e.g. an
     /// option that does not fit the action, a navigation mode that does not fit its reference);</item>

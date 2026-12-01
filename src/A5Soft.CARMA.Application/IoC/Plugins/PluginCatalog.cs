@@ -1,4 +1,5 @@
 ﻿using A5Soft.CARMA.Application.Authorization.Identity;
+using A5Soft.CARMA.Domain.Conventions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -17,10 +18,14 @@ namespace A5Soft.CARMA.Application.IoC.Plugins
         private readonly HashSet<string> _ids;
 
 
-        internal PluginCatalog(IEnumerable<PluginAssembly> plugins, bool isTenantBased)
+        internal PluginCatalog(IEnumerable<PluginAssembly> plugins, bool isTenantBased,
+            IReadOnlyDictionary<PluginAssembly, IReadOnlyList<ConventionViolation>> warnings = null)
         {
             IsTenantBased = isTenantBased;
             Plugins = plugins.OrderBy(p => p.Id, StringComparer.OrdinalIgnoreCase).ToArray();
+            Warnings = (warnings ?? new Dictionary<PluginAssembly, IReadOnlyList<ConventionViolation>>())
+                .Where(w => null != w.Value && w.Value.Count > 0 && Plugins.Contains(w.Key))
+                .ToDictionary(w => w.Key, w => (IReadOnlyList<ConventionViolation>)w.Value.ToArray());
             _ids = new HashSet<string>(Plugins.Select(p => p.Id), StringComparer.OrdinalIgnoreCase);
 
             // identifiers and versions only: folder names and paths may differ between the client and the server
@@ -32,6 +37,13 @@ namespace A5Soft.CARMA.Application.IoC.Plugins
 
         /// <summary>Gets the plugins installed, by identifier.</summary>
         public IReadOnlyList<PluginAssembly> Plugins { get; }
+
+        /// <summary>
+        /// Gets the warnings of the startup rules (e.g. of the app's own, <see cref="ConventionRuleAttribute"/>) over each
+        /// plugin accepted: only the plugins with warnings. They do not refuse a plugin; the app logs them once its
+        /// container is built (<see cref="StartupWarningsExtensions.LogStartupWarnings"/>).
+        /// </summary>
+        public IReadOnlyDictionary<PluginAssembly, IReadOnlyList<ConventionViolation>> Warnings { get; }
 
         /// <summary>Gets a fingerprint of the plugins installed (identifiers and versions); the same for no plugins.</summary>
         public string Fingerprint { get; }

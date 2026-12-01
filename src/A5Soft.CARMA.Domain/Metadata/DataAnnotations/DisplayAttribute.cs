@@ -16,9 +16,9 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// Keep the keys as constants (e.g. a static class hierarchy in the localization assembly); never derive them by
     /// reflection, as a rename would orphan the translations.</para>
     /// <para>Conventions: the declaring assembly declares <see cref="DisplayResourcesAttribute"/> (checked when the
-    /// metadata is built, <see cref="UnitTests.DomainConventions"/>); in every culture the resources hold Name and
+    /// metadata is built, <see cref="Conventions.DomainConventions"/>); in every culture the resources hold Name and
     /// Description for a property key and Name for an enum value key (checked by
-    /// <c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>); ShortName falls back to Name; Prompt and EditHint
+    /// <c>A5Soft.CARMA.Application.Conventions.CarmaConventions</c>); ShortName falls back to Name; Prompt and EditHint
     /// make sense for editable properties that are not bool, NullValue only for nullable values and lookups (it is
     /// ignored otherwise). Not on technical properties (ids, foreign keys): a property without it still has metadata,
     /// displayed by its split name.</para>

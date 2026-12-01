@@ -12,7 +12,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// everywhere, e.g. <c>[DataKind(DataKind.Amount, RoundOrders.Amount)]</c>,
     /// <c>SetPropertyValue(nameof(Amount), ref _amount, value, RoundOrders.Amount)</c>,
     /// <c>[MinValue(0, RoundOrders.Amount)]</c> and <c>.AccountingRound(RoundOrders.Amount)</c>.</para>
-    /// <para>Conventions (checked when the metadata is built and by <see cref="UnitTests.DomainConventions"/>): the
+    /// <para>Conventions (checked when the metadata is built and by <see cref="Conventions.DomainConventions"/>): the
     /// kind is compatible with the property type (<see cref="DataKindExtensions.IsCompatibleWith"/>); a round order
     /// only for fractional kinds (<see cref="DataKindExtensions.SupportsRoundOrder"/>), within 0..28 for decimal and
     /// 0..15 for double or float, and equal to the significant digits of the numeric rules on the same property;

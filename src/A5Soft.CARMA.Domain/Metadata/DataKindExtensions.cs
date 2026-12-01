@@ -5,7 +5,7 @@ namespace A5Soft.CARMA.Domain.Metadata
 {
     /// <summary>
     /// Inference and compatibility rules for <see cref="DataKind"/>; used by the metadata and by the conventions
-    /// (<see cref="UnitTests.DomainConventions"/>).
+    /// (<see cref="Conventions.DomainConventions"/>).
     /// </summary>
     public static class DataKindExtensions
     {

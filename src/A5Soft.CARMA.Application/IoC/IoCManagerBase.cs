@@ -9,10 +9,10 @@ using A5Soft.CARMA.Application.Navigation.Actions;
 using A5Soft.CARMA.Application.Navigation.Forms;
 using A5Soft.CARMA.Application.Navigation.MainMenus;
 using A5Soft.CARMA.Application.Navigation.UserMenus.Model;
-using A5Soft.CARMA.Application.UnitTests;
+using A5Soft.CARMA.Application.Conventions;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.IoC;
-using A5Soft.CARMA.Domain.UnitTests;
+using A5Soft.CARMA.Domain.Conventions;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -49,24 +49,34 @@ namespace A5Soft.CARMA.Application.IoC
     /// <item>loads the unmanaged assemblies the app's assemblies declare, relative to <see cref="AppPath"/>;</item>
     /// <item>composes the services: a service with more than one default implementation fails; a framework default is
     /// used only where the app does not replace it;</item>
-    /// <item>loads every plugin folder (<see cref="IPluginsConfiguration"/>, <see cref="LoadPlugin"/>), then, in plugin
-    /// identifier order, validates each plugin (<see cref="CarmaConventions"/>, wire names, overrides) and adds
-    /// it; any violation refuses the plugin, which stops startup. An override of an app scoped service or a singleton
-    /// applies app wide (one plugin per service); an override of a tenant scoped service applies to the tenants
-    /// assigned the plugin;</item>
+    /// <item>loads every plugin folder (<see cref="IPluginsConfiguration"/>, <see cref="LoadPlugin"/>), scans and checks
+    /// every plugin against the startup rules (<see cref="CarmaConventions"/>, <see cref="ConventionScope.Startup"/>):
+    /// the framework's and the app's own (declared in its assemblies, <see cref="ConventionRuleAttribute"/>; options:
+    /// <see cref="StartupConventions"/>), the plugins in parallel, then, in plugin identifier order, validates each
+    /// plugin further (parts, wire names, overrides, menu part) and adds it; any error refuses the plugin, which stops
+    /// startup. An override of an app scoped service or a singleton applies app wide (one plugin per service); an
+    /// override of a tenant scoped service applies to the tenants assigned the plugin;</item>
     /// <item>checks that no app scoped service depends on a tenant scoped one;</item>
     /// <item>creates every configuration for this build, binds it, initializes and validates it;</item>
-    /// <item>builds the remote use case registry, the plugin catalog, the tenant service map and the background work
-    /// registry (<see cref="BackgroundWork"/>, <see cref="CronSchedules"/>), and adds every service through
+    /// <item>builds the remote use case registry, the plugin catalog (with the startup rules' warnings over the
+    /// plugins: <see cref="PluginCatalog.Warnings"/>, logged by the app once its container is built,
+    /// <see cref="StartupWarningsExtensions.LogStartupWarnings"/>), the tenant service map, the list of the services
+    /// registered (for <see cref="CarmaConventions.ValidateContainer"/>) and the background work registry
+    /// (<see cref="BackgroundWork"/>, <see cref="CronSchedules"/>), and adds every service through
     /// <see cref="AddService"/>, each event handler and cron job also under its own type; each tenant scoped
     /// interface through <see cref="AddServiceFactory"/>, choosing the implementation for the scope's tenant.</item>
     /// </list>
-    /// <para>Nothing of the app's own assemblies is validated against the data portal conventions at startup:
-    /// that belongs in a unit test (<see cref="CarmaConventions.Validate(Assembly)"/>).</para>
+    /// <para>Nothing of the app's own assemblies is validated against the conventions at startup: that belongs in
+    /// a unit test (<see cref="CarmaConventions.Validate(Assembly, ConventionOptions)"/>). Plugins, which are not
+    /// under the app's unit tests, are checked against the startup rules only (<see cref="ConventionScope.Startup"/>):
+    /// cheap, reflection-only checks, the security rules among them; the costly ones (e.g. what crosses the data
+    /// portal, at any depth) belong in the plugin's own unit tests.</para>
     /// </remarks>
     public abstract class IoCManagerBase
     {
         private readonly List<PluginAssembly> _plugins = new List<PluginAssembly>();
+        private readonly Dictionary<PluginAssembly, IReadOnlyList<ConventionViolation>> _warnings
+            = new Dictionary<PluginAssembly, IReadOnlyList<ConventionViolation>>();
         private List<ApplicationServiceInfo> _services = new List<ApplicationServiceInfo>();
         private List<TenantServiceInfo> _tenantServices = new List<TenantServiceInfo>();
         private bool _initialized;
@@ -186,6 +196,15 @@ namespace A5Soft.CARMA.Application.IoC
         /// plugin applies to everyone. Kept by the <see cref="PluginCatalog"/>.
         /// </summary>
         protected abstract bool IsTenantBased { get; }
+
+        /// <summary>
+        /// Gets the options of the startup rules over the plugins (<see cref="ConventionScope.Startup"/>): rules the app
+        /// does not apply to plugins (<see cref="ConventionOptions.Disabled"/>), types it excuses
+        /// (<see cref="ConventionOptions.Suppress"/>), its own startup rules besides those it declares
+        /// (<see cref="ConventionRuleAttribute"/>); null (the default) for the defaults. The security rules apply to
+        /// every plugin whatever the options say.
+        /// </summary>
+        protected virtual ConventionOptions StartupConventions => null;
 
         /// <summary>
         /// Loads a plugin library into the app, e.g. into its own <c>AssemblyLoadContext</c> resolving its dependencies
@@ -408,7 +427,8 @@ namespace A5Soft.CARMA.Application.IoC
 
             foreach (var scan in appScans) LoadUnmanagedAssemblies(scan, AppPath);
 
-            var composition = new ServiceComposition(Compose(frameworkScans, appScans));
+            var composition = new ServiceComposition(PluginAcceptance.Compose(
+                frameworkScans, appScans, BuildConfiguration));
 
             // the plugins configuration first: it says where the plugins are
             var pluginsService = CreateConfiguration(typeof(PluginsConfiguration));
@@ -440,7 +460,7 @@ namespace A5Soft.CARMA.Application.IoC
                 .Append(pluginsService)
                 .ToList();
 
-            var catalog = new PluginCatalog(_plugins, IsTenantBased);
+            var catalog = new PluginCatalog(_plugins, IsTenantBased, _warnings);
             // permissions are declared by the app and its plugins only: the framework has none
             var permissions = PermissionCatalog.Create(
                 appScans.SelectMany(s => s.PermissionTypes).Select(t => (t, (string)null))
@@ -482,6 +502,9 @@ namespace A5Soft.CARMA.Application.IoC
             BackgroundWork = background;
             CronSchedules = background.GetSchedules(configurations
                 .Select(c => c.ImplementationInstance).OfType<ICronJobsConfiguration>().FirstOrDefault());
+
+            // what is registered, for the conventions checking the app's container
+            services.Add(Singleton(typeof(ServiceManifest), new ServiceManifest(services, tenantServices)));
 
             _services = services;
             _tenantServices = tenantServices;
@@ -555,10 +578,21 @@ namespace A5Soft.CARMA.Application.IoC
             if (null != duplicate) throw new InvalidOperationException(
                 $"Plugins {string.Join(" and ", duplicate)} have the same identifier {duplicate.Key}.");
 
-            // 3. validate and add, in identifier order
-            foreach (var plugin in loaded.OrderBy(p => p.Id, StringComparer.OrdinalIgnoreCase))
+            // 3. scan and check against the startup rules, in parallel: read-only and independent per plugin; the rules:
+            // the framework's, and the app's own (those it declares, and its options'), checked once, before any plugin
+            var options = StartupConventions ?? new ConventionOptions();
+            var rules = options.Select(CarmaConventions.Rules, ConventionScope.Startup, DomainConventions.FindRules(
+                AppAssemblies.Where(a => null != a && !FrameworkAssemblies.Contains(a)).Distinct()));
+            var checks = loaded.OrderBy(p => p.Id, StringComparer.OrdinalIgnoreCase).ToList()
+                .AsParallel().AsOrdered()
+                .Select(p => CheckPlugin(p, options, rules))
+                .ToList();
+
+            // 4. validate further and add, in identifier order, as each depends on those before it
+            foreach (var check in checks)
             {
-                var (scan, uiScan) = AddPlugin(plugin, composition, names);
+                var plugin = check.Plugin;
+                var (scan, uiScan) = AddPlugin(check, composition, names);
                 scans.Add(scan);
                 if (null != uiScan) uiScans.Add(uiScan);
                 OnPluginAccepted(plugin);
@@ -571,48 +605,43 @@ namespace A5Soft.CARMA.Application.IoC
             => string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Validates a plugin and adds it, with its UI companion; any violation refuses it, which stops startup.
+        /// Scans a plugin (its library and parts, and its UI companion) and checks it against the startup rules: what
+        /// does not depend on the other plugins, so that plugins are checked in parallel. A failure is kept, and thrown
+        /// when the plugin's turn comes (<see cref="AddPlugin"/>), so that errors come in identifier order.
         /// </summary>
-        private (AssemblyScan Scan, AssemblyScan UiScan) AddPlugin(PluginAssembly plugin, ServiceComposition composition,
-            WireNames names)
+        private static PluginCheck CheckPlugin(PluginAssembly plugin, ConventionOptions options,
+            IReadOnlyList<IConventionRule> rules)
         {
-            // the library and its parts as one
-            AssemblyScan scan;
             try
             {
-                scan = AssemblyScan.Of(plugin);
+                var scan = AssemblyScan.Of(plugin);
+                var uiScan = null == plugin.UiAssembly ? null : AssemblyScan.Of(plugin.UiAssembly);
+                return new PluginCheck(plugin, scan, uiScan,
+                    CarmaConventions.ValidateAtStartup(plugin, scan, options, rules), null);
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex)
             {
-                throw new InvalidOperationException($"Plugin {plugin} is refused: {ex.Message}", ex);
+                return new PluginCheck(plugin, null, null, null, ex);
             }
+        }
 
-            // the data portal conventions in depth, as a plugin is not under the app's unit tests; then names and overrides
-            var violations = CarmaConventions.Validate(scan);
-            ValidateParts(plugin, violations);
+        /// <summary>
+        /// Validates a plugin checked already (<see cref="CheckPlugin"/>) and adds it, with its UI companion; any error
+        /// refuses it, which stops startup.
+        /// </summary>
+        private (AssemblyScan Scan, AssemblyScan UiScan) AddPlugin(PluginCheck check, ServiceComposition composition,
+            WireNames names)
+        {
+            var plugin = check.Plugin;
+            if (null != check.Failure) throw new InvalidOperationException(
+                $"Plugin {plugin} is refused: {check.Failure.Message}", check.Failure);
 
-            foreach (var identityType in scan.IdentityTypes) violations.Add(
-                new ConventionViolation(identityType, string.Empty,
-                "is an identity type: only the app declares one, never a plugin"));
-
-            foreach (var definitionType in scan.UserMenuDefinitionTypes) violations.Add(
-                new ConventionViolation(definitionType, string.Empty,
-                "defines a user menu: only the app does; a plugin adds its items through IPluginMenu.ExtendUserMenu"));
-
-            names.Merge(scan, (what, existing, type) => violations.Add(new ConventionViolation(type, string.Empty,
-                $"has the same name as {existing.AssemblyQualifiedName}, so the data portal cannot tell them apart")));
-            violations.AddRange(composition.Add(plugin, scan.GetServices(BuildConfiguration)));
-
-            var menu = CreatePluginMenu(scan, violations);
-
-            // the UI companion: services and forms only, as only the plugin's UI loads it
-            AssemblyScan uiScan = null;
-            if (null != plugin.UiAssembly)
-            {
-                uiScan = AssemblyScan.Of(plugin.UiAssembly);
-                ValidateUiCompanion(plugin, uiScan, violations);
-                violations.AddRange(composition.Add(plugin, uiScan.GetServices(BuildConfiguration)));
-            }
+            // the startup rules' errors (warnings do not refuse a plugin); then parts, names, overrides and the menu
+            var scan = check.Scan;
+            var uiScan = check.UiScan;
+            var violations = check.Report.Errors.ToList();
+            violations.AddRange(PluginAcceptance.Check(plugin, scan, uiScan, composition, names, BuildConfiguration,
+                out var menu));
 
             if (violations.Count > 0) throw new InvalidOperationException(
                 ConventionViolation.Format($"Plugin {plugin} is refused", violations));
@@ -622,92 +651,11 @@ namespace A5Soft.CARMA.Application.IoC
             // only an accepted plugin gets its native libraries loaded
             LoadUnmanagedAssemblies(scan, plugin.Folder);
             if (null != uiScan) LoadUnmanagedAssemblies(uiScan, plugin.Folder);
+
             _plugins.Add(plugin);
+            if (check.Report.Warnings.Count > 0) _warnings.Add(plugin, check.Report.Warnings);
+
             return (scan, uiScan);
-        }
-
-        /// <summary>
-        /// A plugin's parts are declared by its library only, and belong to it: a part declares no parts of its own, and
-        /// names no other plugin.
-        /// </summary>
-        private static void ValidateParts(PluginAssembly plugin, List<ConventionViolation> violations)
-        {
-            foreach (var part in plugin.Parts)
-            {
-                if (PluginAssembly.GetPartNames(part).Count > 0) violations.Add(new ConventionViolation(
-                    typeof(PluginPartAttribute), string.Empty,
-                    $"part {part.GetName().Name} declares parts of its own: only the plugin library declares parts"));
-
-                var id = part.GetCustomAttribute<PluginIdAttribute>()?.Id?.Trim();
-                if (null != id && !string.Equals(id, plugin.Id, StringComparison.OrdinalIgnoreCase))
-                    violations.Add(new ConventionViolation(typeof(PluginPartAttribute), string.Empty,
-                        $"part {part.GetName().Name} has a PluginId naming plugin {id}, not {plugin.Id}"));
-            }
-        }
-
-        /// <summary>
-        /// A plugin's UI companion holds the plugin's UI (forms, pages, components) and services for it. Anything the
-        /// other side of the data portal or another UI must know as well belongs in the plugin library, as only this
-        /// UI loads the companion.
-        /// </summary>
-        private static void ValidateUiCompanion(PluginAssembly plugin, AssemblyScan scan,
-            List<ConventionViolation> violations)
-        {
-            void Refuse(Type type, string what) => violations.Add(new ConventionViolation(type, string.Empty,
-                $"is {what} in the UI companion {plugin.UiAssembly.GetName().Name}: it belongs in the plugin library"));
-
-            var id = plugin.UiAssembly.GetCustomAttribute<PluginIdAttribute>()?.Id?.Trim();
-            if (null != id && !string.Equals(id, plugin.Id, StringComparison.OrdinalIgnoreCase))
-                violations.Add(new ConventionViolation(typeof(PluginIdAttribute), string.Empty,
-                    $"of the UI companion {plugin.UiAssembly.GetName().Name} names plugin {id}, not {plugin.Id}"));
-
-            foreach (var type in scan.RemoteServices.Values) Refuse(type, "a remote use case or service");
-            foreach (var type in scan.ServiceImplementations.Select(s => s.InterfaceType)
-                .Where(i => null != i && i.IsDefined(typeof(LocalUseCaseAttribute), false)).Distinct())
-                Refuse(type, "a local use case");
-            foreach (var type in scan.TrustedWireTypes.Values) Refuse(type, "a type crossing the data portal");
-            foreach (var type in scan.IdentityTypes) Refuse(type, "an identity type");
-            foreach (var type in scan.PermissionTypes) Refuse(type, "a permission");
-            foreach (var type in scan.PluginMenuTypes) Refuse(type, "a menu part");
-            foreach (var type in scan.AppEventTypes) Refuse(type, "an application event");
-            foreach (var type in scan.ActionDeclarationTypes) Refuse(type, "an action declaration");
-            foreach (var type in scan.UserMenuDefinitionTypes) Refuse(type, "a user menu definition");
-        }
-
-        /// <summary>
-        /// Creates a plugin's part of the main menu from its scan: at most one <see cref="IPluginMenu"/>, with a public
-        /// parameterless constructor.
-        /// </summary>
-        /// <returns>the menu part; null if the plugin has none, or it is not valid (added to the violations)</returns>
-        private static IPluginMenu CreatePluginMenu(AssemblyScan scan, List<ConventionViolation> violations)
-        {
-            if (scan.PluginMenuTypes.Count < 1) return null;
-
-            if (scan.PluginMenuTypes.Count > 1)
-            {
-                foreach (var type in scan.PluginMenuTypes) violations.Add(new ConventionViolation(type, string.Empty,
-                    $"is one of {scan.PluginMenuTypes.Count} {nameof(IPluginMenu)} implementations: a plugin has at most one"));
-                return null;
-            }
-
-            var menuType = scan.PluginMenuTypes[0];
-            if (null == menuType.GetConstructor(Type.EmptyTypes))
-            {
-                violations.Add(new ConventionViolation(menuType, string.Empty,
-                    "needs a public parameterless constructor: the framework creates it"));
-                return null;
-            }
-
-            try
-            {
-                return (IPluginMenu)Activator.CreateInstance(menuType);
-            }
-            catch (TargetInvocationException ex)
-            {
-                violations.Add(new ConventionViolation(menuType, string.Empty,
-                    $"cannot be created: its constructor throws {ex.InnerException?.GetType().Name}: {ex.InnerException?.Message}"));
-                return null;
-            }
         }
 
         /// <summary>
@@ -771,45 +719,6 @@ namespace A5Soft.CARMA.Application.IoC
         }
 
         /// <summary>
-        /// The app's (and accepted plugins') services, with duplicates refused, then the framework defaults the
-        /// app does not replace. Linear: duplicates are found through a dictionary.
-        /// </summary>
-        private List<ApplicationServiceInfo> Compose(IEnumerable<AssemblyScan> frameworkScans,
-            IEnumerable<AssemblyScan> appScans)
-        {
-            var result = new List<ApplicationServiceInfo>();
-            var singles = new Dictionary<(Type, bool), ApplicationServiceInfo>();
-            var interfaces = new HashSet<Type>();
-
-            foreach (var service in appScans.SelectMany(s => s.GetServices(BuildConfiguration)))
-            {
-                if (!service.AllowMultiple)
-                {
-                    // the same rule as ApplicationServiceInfo.IsDuplicateFor: by interface, or by implementation
-                    // for a service registered without one
-                    var key = (service.InterfaceType ?? service.ImplementationType, null == service.InterfaceType);
-                    if (singles.TryGetValue(key, out var duplicate)) throw new InvalidOperationException(
-                        $"Service {(service.InterfaceType ?? service.ImplementationType).FullName} has more than one " +
-                        $"default implementation: {duplicate.ImplementationType.FullName} and {service.ImplementationType.FullName}.");
-                    singles.Add(key, service);
-                }
-
-                interfaces.Add(service.InterfaceType);
-                result.Add(service);
-            }
-
-            foreach (var service in frameworkScans.SelectMany(s => s.GetServices(BuildConfiguration)))
-            {
-                // a single service: the framework's default only where the app has none; a service with multiple
-                // implementations (e.g. the data portal transports): the framework's are kept beside the app's
-                if (service.AllowMultiple || null == service.InterfaceType || !interfaces.Contains(service.InterfaceType))
-                    result.Add(service);
-            }
-
-            return result;
-        }
-
-        /// <summary>
         /// The app's identity type: exactly one, declared in the app assemblies, and serializable as the data portal
         /// needs it.
         /// </summary>
@@ -869,19 +778,24 @@ namespace A5Soft.CARMA.Application.IoC
                 false, configuration.ForBuildConfiguration);
         }
 
-        /// <summary>
-        /// The remote services and trusted wire types of the scans merged so far, by wire name.
-        /// </summary>
-        private sealed class WireNames
+        /// <summary>A plugin scanned and checked against the startup rules, or what failed.</summary>
+        private sealed class PluginCheck
         {
-            public Dictionary<string, Type> UseCases { get; } = new Dictionary<string, Type>(StringComparer.Ordinal);
-            public Dictionary<string, Type> TrustedWireTypes { get; } = new Dictionary<string, Type>(StringComparer.Ordinal);
-
-            public void Merge(AssemblyScan scan, Action<string, Type, Type> onClash)
+            internal PluginCheck(PluginAssembly plugin, AssemblyScan scan, AssemblyScan uiScan, ConventionReport report,
+                Exception failure)
             {
-                RemoteUseCaseRegistry.Merge(UseCases, scan.RemoteServices, (existing, type) => onClash("use cases", existing, type));
-                RemoteUseCaseRegistry.Merge(TrustedWireTypes, scan.TrustedWireTypes, (existing, type) => onClash("types", existing, type));
+                Plugin = plugin;
+                Scan = scan;
+                UiScan = uiScan;
+                Report = report;
+                Failure = failure;
             }
+
+            internal PluginAssembly Plugin { get; }
+            internal AssemblyScan Scan { get; }
+            internal AssemblyScan UiScan { get; }
+            internal ConventionReport Report { get; }
+            internal Exception Failure { get; }
         }
 
         #endregion

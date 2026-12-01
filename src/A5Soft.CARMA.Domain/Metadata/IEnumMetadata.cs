@@ -15,7 +15,7 @@ namespace A5Soft.CARMA.Domain.Metadata
     /// <para>Conventions: an enum value shown to a user carries <see cref="DataAnnotations.DisplayAttribute"/> with a
     /// resource key (its assembly declares <see cref="DataAnnotations.DisplayResourcesAttribute"/>; checked when the
     /// metadata is built) and the resources hold its Name in every culture (checked by
-    /// <c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>); a value without it is displayed by its member name. A value no longer to be chosen is marked <see cref="ObsoleteAttribute"/>
+    /// <c>A5Soft.CARMA.Application.Conventions.CarmaConventions</c>); a value without it is displayed by its member name. A value no longer to be chosen is marked <see cref="ObsoleteAttribute"/>
     /// rather than removed: existing data still displays it.</para>
     /// </remarks>
     public interface IEnumMetadata

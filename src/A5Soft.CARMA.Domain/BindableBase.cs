@@ -21,7 +21,7 @@ namespace A5Soft.CARMA.Domain
         private bool _notifyPropertyChangingEnabled = false;
         private BindingMode _bindingMode = BindingMode.WinForms;
         [NonSerialized]
-        private bool _suspendBinding = false;
+        private int _suspendBinding = 0;
 
 
         /// <inheritdoc cref="IBindable.NotifyPropertyChangedEnabled" />
@@ -156,7 +156,7 @@ namespace A5Soft.CARMA.Domain
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         protected virtual void OnPropertyChanged(string propertyName)
         {
-            if (NotifyPropertyChangedEnabled && !_suspendBinding)
+            if (NotifyPropertyChangedEnabled && _suspendBinding < 1)
             {
                 _nonSerializableChangedHandlers?.Invoke(this,
                     new PropertyChangedEventArgs(propertyName));
@@ -175,7 +175,14 @@ namespace A5Soft.CARMA.Domain
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         protected virtual void OnPropertiesChanged(params string[] propertyNames)
         {
-            if (NotifyPropertyChangedEnabled && !_suspendBinding)
+            // no names: the whole object (rather than an index out of range in WinForms mode)
+            if (null == propertyNames || propertyNames.Length < 1)
+            {
+                OnUnknownPropertyChanged();
+                return;
+            }
+
+            if (NotifyPropertyChangedEnabled && _suspendBinding < 1)
             {
                 if (_bindingMode == BindingMode.WinForms)
                 {
@@ -269,7 +276,7 @@ namespace A5Soft.CARMA.Domain
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         protected virtual void OnPropertyChanging(string propertyName)
         {
-            if (NotifyPropertyChangingEnabled && !_suspendBinding)
+            if (NotifyPropertyChangingEnabled && _suspendBinding < 1)
             {
                 _nonSerializableChangingHandlers?.Invoke(this,
                     new PropertyChangingEventArgs(propertyName));
@@ -288,7 +295,7 @@ namespace A5Soft.CARMA.Domain
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         protected virtual void OnPropertiesChanging(params string[] propertyNames)
         {
-            if (NotifyPropertyChangingEnabled && !_suspendBinding)
+            if (NotifyPropertyChangingEnabled && _suspendBinding < 1)
             {
                 foreach (var propertyName in propertyNames)
                 {
@@ -330,16 +337,16 @@ namespace A5Soft.CARMA.Domain
             public SuspendBindingsInt(BindableBase forDomainObject)
             {
                 _forDomainObject = forDomainObject ?? throw new ArgumentNullException(nameof(forDomainObject));
-                forDomainObject._suspendBinding = true;
+                forDomainObject._suspendBinding += 1;
             }
 
             private void Dispose(bool disposing)
             {
                 if (!disposedValue)
                 {
-                    if (disposing)
+                    if (disposing && _forDomainObject._suspendBinding > 0)
                     {
-                        _forDomainObject._suspendBinding = false;
+                        _forDomainObject._suspendBinding -= 1;
                     }
 
                     disposedValue = true;

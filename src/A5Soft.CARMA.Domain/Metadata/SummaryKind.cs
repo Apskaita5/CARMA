@@ -6,7 +6,7 @@ namespace A5Soft.CARMA.Domain.Metadata
     /// <remarks>
     /// <para>Declared per property by <see cref="DataAnnotations.ListColumnAttribute.Summary"/>; a property without
     /// it has none (<see cref="None"/>).</para>
-    /// <para>Conventions (checked by <see cref="UnitTests.DomainConventions"/>): the summary is applicable to the
+    /// <para>Conventions (checked by <see cref="Conventions.DomainConventions"/>): the summary is applicable to the
     /// property's data kind (<see cref="DataKindExtensions.SupportsSummary"/>). For paged or server side query results
     /// the totals come from the query itself; the summary only declares the intent.</para>
     /// </remarks>

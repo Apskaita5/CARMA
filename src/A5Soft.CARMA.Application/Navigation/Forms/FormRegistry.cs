@@ -1,6 +1,6 @@
 using A5Soft.CARMA.Application.IoC;
 using A5Soft.CARMA.Application.IoC.Plugins;
-using A5Soft.CARMA.Domain.UnitTests;
+using A5Soft.CARMA.Domain.Conventions;
 using System;
 using System.Collections.Generic;
 using System.Linq;

@@ -5,7 +5,7 @@ using A5Soft.CARMA.Application.IoC.Plugins;
 using A5Soft.CARMA.Application.Tenancy;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Events;
-using A5Soft.CARMA.Domain.UnitTests;
+using A5Soft.CARMA.Domain.Conventions;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;

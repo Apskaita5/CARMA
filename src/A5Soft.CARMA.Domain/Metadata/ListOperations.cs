@@ -8,7 +8,7 @@ namespace A5Soft.CARMA.Domain.Metadata
     /// <remarks>
     /// <para>Declared per property by <see cref="DataAnnotations.ListColumnAttribute"/>; a property without it offers
     /// none (<see cref="None"/>). There are no class level defaults.</para>
-    /// <para>Conventions (checked by <see cref="UnitTests.DomainConventions"/>): only the operations applicable to the
+    /// <para>Conventions (checked by <see cref="Conventions.DomainConventions"/>): only the operations applicable to the
     /// property's data kind are declared (<see cref="DataKindExtensions.GetApplicableListOperations"/>). Server side
     /// search and filtering go through query criteria, not through these.</para>
     /// </remarks>

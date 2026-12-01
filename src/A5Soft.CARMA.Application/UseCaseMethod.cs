@@ -137,30 +137,69 @@ namespace A5Soft.CARMA.Application
         }
 
 
+        /// <summary>
+        /// Gets why a use case interface has no method to invoke, without compiling its invoker (cheap, e.g. for checks
+        /// at startup); null if it has one.
+        /// </summary>
+        /// <param name="useCaseType">the use case interface</param>
+        internal static string GetDefect(Type useCaseType)
+        {
+            if (null == useCaseType) throw new ArgumentNullException(nameof(useCaseType));
+
+            var candidate = FindCandidate(useCaseType, out var error);
+            if (null == candidate) return error;
+
+            var defect = Check(candidate);
+            return null == defect ? null : $"method {candidate.Name} {defect}";
+        }
+
         private static (UseCaseMethod, string) Find(Type useCaseType)
         {
-            if (!useCaseType.IsInterface) return (null, "is not an interface");
+            var candidate = FindCandidate(useCaseType, out var findError);
+            if (null == candidate) return (null, findError);
+
+            var error = Check(candidate);
+            return null == error ? (For(candidate), (string)null)
+                : ((UseCaseMethod)null, $"method {candidate.Name} {error}");
+        }
+
+        /// <summary>
+        /// Finds the method of a use case interface: its [RemoteMethod], or else its [LocalMethod].
+        /// </summary>
+        private static MethodInfo FindCandidate(Type useCaseType, out string error)
+        {
+            error = null;
+            if (!useCaseType.IsInterface)
+            {
+                error = "is not an interface";
+                return null;
+            }
 
             var methods = new[] { useCaseType }.Concat(useCaseType.GetInterfaces()).SelectMany(i => i.GetMethods())
                 .Where(m => !m.IsSpecialName).Distinct().ToList();
             var remote = methods.Where(m => m.IsDefined(typeof(RemoteMethodAttribute), true)).ToList();
-            if (remote.Count > 1) return (null, $"has {remote.Count} methods marked [RemoteMethod]: at most one is allowed");
+            if (remote.Count > 1)
+            {
+                error = $"has {remote.Count} methods marked [RemoteMethod]: at most one is allowed";
+                return null;
+            }
 
             var candidate = remote.Count == 1 ? remote[0] : null;
 
             if (null == candidate)
             {
                 var local = methods.Where(m => m.IsDefined(typeof(LocalMethodAttribute), true)).ToList();
-                if (local.Count > 1) return (null, $"has {local.Count} methods marked [LocalMethod]: at most one is allowed");
+                if (local.Count > 1)
+                {
+                    error = $"has {local.Count} methods marked [LocalMethod]: at most one is allowed";
+                    return null;
+                }
                 if (local.Count == 1) candidate = local[0];
             }
 
-            if (null == candidate) return (null, "has no method marked [RemoteMethod] or [LocalMethod]: exactly one " +
-                "is required");
-
-            var error = Check(candidate);
-            return null == error ? (For(candidate), (string)null)
-                : ((UseCaseMethod)null, $"method {candidate.Name} {error}");
+            if (null == candidate) error = "has no method marked [RemoteMethod] or [LocalMethod]: exactly one " +
+                "is required";
+            return candidate;
         }
 
         private static string Check(MethodInfo method)

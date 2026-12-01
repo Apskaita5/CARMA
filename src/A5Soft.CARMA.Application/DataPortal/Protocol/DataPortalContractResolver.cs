@@ -69,7 +69,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
         /// <remarks>Json.NET never passes dictionary keys through converters: a <see cref="Type"/> key is resolved
         /// with <see cref="Type.GetType(string)"/> from whatever name the JSON holds, and a key of another type is
         /// built by its type converter from the string. So only strings, enums and primitive-like values can be
-        /// keys, the same rule as <see cref="UnitTests.CarmaConventions"/>, enforced here because the app's own
+        /// keys, the same rule as <see cref="Conventions.CarmaConventions"/>, enforced here because the app's own
         /// assemblies are not validated at startup. The contract is refused before a single key is read.</remarks>
         /// <exception cref="JsonSerializationException">the key type is not allowed</exception>
         protected override JsonDictionaryContract CreateDictionaryContract(Type objectType)

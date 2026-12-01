@@ -145,6 +145,10 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
             private NotifyCollectionChangedEventHandler _collectionChangedDelegate;
             [NonSerialized]
             private EventHandler<ChildChangedEventArgs> _childChangedDelegate;
+            // the child the handlers are attached to: unhooked from that very instance, even if the field has been
+            // assigned another one since
+            [NonSerialized]
+            private object _hookedChild;
 
 
             /// <summary>
@@ -166,9 +170,14 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
             {
                 if (null == parent) throw new ArgumentNullException(nameof(parent));
 
+                // idempotent: the handlers of a previous call (on this or another child) are removed first
+                RemoveEventsFor(parent, _hookedChild, PropertyName);
+
                 WithEvents = false;
 
                 if (ReferenceEquals(child, null)) return;
+
+                _hookedChild = child;
 
                 if (parent is IBindable && child is IBindableChildInt bb)
                 {
@@ -225,6 +234,9 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
 
                 WithEvents = false;
 
+                // the child hooked, whatever the field holds now
+                child = _hookedChild;
+                _hookedChild = null;
                 if (ReferenceEquals(child, null)) return;
 
                 if (child is IChildInternal childInt)

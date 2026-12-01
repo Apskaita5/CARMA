@@ -20,7 +20,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// <para>Conventions: an assembly declaring any of the attributes above declares at least one resource type;
     /// metadata construction throws otherwise (<see cref="DefaultMetadataProvider"/>). Every declared resource type is
     /// valid, the resources hold the required texts in every culture and hold no orphan texts (checked by
-    /// <c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>).</para>
+    /// <c>A5Soft.CARMA.Application.Conventions.CarmaConventions</c>).</para>
     /// </remarks>
     [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true, Inherited = false)]
     public sealed class DisplayResourcesAttribute : Attribute

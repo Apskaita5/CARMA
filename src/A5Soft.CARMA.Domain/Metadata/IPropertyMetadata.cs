@@ -8,12 +8,12 @@ namespace A5Soft.CARMA.Domain.Metadata
     /// <remarks>
     /// <para>Every public instance property of an entity has metadata, displayed or not, except those marked
     /// <see cref="DataAnnotations.IgnorePropertyMetadataAttribute"/>; the validation engine relies on it.</para>
-    /// <para>Conventions (checked when the metadata is built, <see cref="UnitTests.DomainConventions"/>, unless noted):</para>
+    /// <para>Conventions (checked when the metadata is built, <see cref="Conventions.DomainConventions"/>, unless noted):</para>
     /// <list type="bullet">
     /// <item>a property a user sees carries <see cref="DataAnnotations.DisplayAttribute"/> with a resource key, and its
     /// declaring assembly declares <see cref="DataAnnotations.DisplayResourcesAttribute"/>; the resources hold the
     /// Name and Description members of the key in every culture (checked by
-    /// <c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>);</item>
+    /// <c>A5Soft.CARMA.Application.Conventions.CarmaConventions</c>);</item>
     /// <item>a declared <see cref="DataAnnotations.DataKindAttribute"/> is compatible with the property type, a round
     /// order only for fractional kinds and within the type's precision, a line count only for multi line kinds; a
     /// round order equals the significant digits of the numeric rules on the same property (use app level constants

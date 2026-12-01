@@ -16,7 +16,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// culture.
     /// </summary>
     /// <remarks>Used by the metadata, and by the conventions checking the resources
-    /// (<c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>). An entry is named <c>{Key}_{Member}</c>
+    /// (<c>A5Soft.CARMA.Application.Conventions.CarmaConventions</c>). An entry is named <c>{Key}_{Member}</c>
     /// (<see cref="ComposeKey"/>).</remarks>
     public static class ResourceResolver
     {

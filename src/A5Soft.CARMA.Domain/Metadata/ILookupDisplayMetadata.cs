@@ -10,7 +10,7 @@ namespace A5Soft.CARMA.Domain.Metadata
     /// is shown by its <c>ToString()</c> both in the closed control and in a single column dropdown
     /// (<see cref="SelectedMember"/> is null and <see cref="ListMembers"/> empty). Declared with a selected member only,
     /// the dropdown still shows a single <c>ToString()</c> column.</para>
-    /// <para>Conventions (checked by <see cref="UnitTests.DomainConventions"/>): declared only on lookups
+    /// <para>Conventions (checked by <see cref="Conventions.DomainConventions"/>): declared only on lookups
     /// (<see cref="ILookup{T}"/>); the members are public instance properties of the lookup that are not ignored by
     /// metadata.</para>
     /// </remarks>

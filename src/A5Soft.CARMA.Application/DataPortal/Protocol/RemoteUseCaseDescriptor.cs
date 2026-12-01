@@ -19,7 +19,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
     /// arguments travel by name and are resolved through <see cref="RemoteUseCaseRegistry.TrustedWireTypes"/> only.</para>
     /// <para>Built lazily by <see cref="RemoteUseCaseRegistry"/>, on the first call to the use case. Only the
     /// structure is checked here; the serialization conventions are checked by
-    /// <see cref="UnitTests.CarmaConventions"/>.</para>
+    /// <see cref="Conventions.CarmaConventions"/>.</para>
     /// </remarks>
     public sealed class RemoteUseCaseDescriptor
     {

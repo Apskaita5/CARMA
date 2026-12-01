@@ -16,7 +16,7 @@ namespace A5Soft.CARMA.Application
     /// </summary>
     /// <remarks>Every member returns an exception with a non-empty message; <see cref="ServiceUnavailable"/> keeps the
     /// thrown exception as its inner exception. A unit test checks an implementation with
-    /// <c>UnitTests.CarmaConventions.ValidateExceptionFactory</c>.</remarks>
+    /// <c>Conventions.CarmaConventions.ValidateExceptionFactory</c>.</remarks>
     [Service(ServiceLifetime.Singleton)]
     public interface IExceptionFactory
     {

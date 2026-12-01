@@ -1,6 +1,4 @@
-﻿using A5Soft.CARMA.Domain.Rules;
-
-namespace A5Soft.CARMA.Domain
+﻿namespace A5Soft.CARMA.Domain
 {
     /// <summary>
     /// Implement to enable <see cref="DomainBindingList{TChild}"/> to add new child items without inheritance,
@@ -13,7 +11,7 @@ namespace A5Soft.CARMA.Domain
         /// creates a new child item
         /// </summary>
         /// <param name="parent">a parent of the list (if any)</param>
-        /// <param name="validationEngineProvider">a validation engine provider for DI</param>
-        TChild CreateNew(IDomainObject parent, IValidationEngineProvider validationEngineProvider);
+        /// <param name="context">the app execution context of the list, for the new child</param>
+        TChild CreateNew(IDomainObject parent, IDomainContext context);
     }
 }

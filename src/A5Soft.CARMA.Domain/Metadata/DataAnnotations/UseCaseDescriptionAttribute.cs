@@ -29,9 +29,9 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// text does not repeat the description of the item.</item>
     /// </list>
     /// <para>Only that the texts are well-formed format strings is checked automatically
-    /// (<c>A5Soft.CARMA.Application.UnitTests.CarmaConventions</c>); what <c>{0}</c> means is a convention. Which texts a
+    /// (<c>A5Soft.CARMA.Application.Conventions.CarmaConventions</c>); what <c>{0}</c> means is a convention. Which texts a
     /// use case needs depends on how the app uses it, so none is required by the resource checks. The declaring
-    /// assembly declares <see cref="DisplayResourcesAttribute"/> (<see cref="UnitTests.DomainConventions"/>).</para>
+    /// assembly declares <see cref="DisplayResourcesAttribute"/> (<see cref="Conventions.DomainConventions"/>).</para>
     /// </remarks>
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface,
         AllowMultiple = false, Inherited = false)]

@@ -26,7 +26,7 @@ namespace A5Soft.CARMA.Application.Navigation.Actions
     /// <para>A row of an entity (<see cref="Domain.EntityQueryResultItemBase{T}"/>) offers and tracks its own entity
     /// without a description.</para>
     /// <para>Rows are never changed in place: a change replaces a row by a new one (e.g. made by a <c>With...</c>
-    /// method), and a query result item exposes no public setter (checked by <c>UnitTests.CarmaConventions</c>).</para>
+    /// method), and a query result item exposes no public setter (checked by <c>Conventions.CarmaConventions</c>).</para>
     /// </remarks>
     /// <typeparam name="TRow">the row type</typeparam>
     public abstract class RowDescription<TRow> : ActionDeclarationBase

@@ -18,7 +18,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// <see cref="InvalidOperationException"/> if the assembly declares none, or a resource type without a static
     /// ResourceManager property.</para>
     /// <para>Building the metadata of a type or an enum also checks its declarations
-    /// (<see cref="UnitTests.DomainConventions.ValidateType"/>, <see cref="UnitTests.DomainConventions.ValidateEnum"/>)
+    /// (<see cref="Conventions.DomainConventions.ValidateType"/>, <see cref="Conventions.DomainConventions.ValidateEnum"/>)
     /// and throws <see cref="InvalidOperationException"/> listing every violation. A failed build is not cached:
     /// it throws again on the next request.</para>
     /// </remarks>

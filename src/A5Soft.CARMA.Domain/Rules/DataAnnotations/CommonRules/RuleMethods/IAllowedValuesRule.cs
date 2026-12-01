@@ -12,7 +12,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
     /// <see cref="LookupAllowedValuesRuleBase{TLookup, TMetadata}"/> or
     /// <see cref="EnumAllowedValuesRuleBase{TEnum, TMetadata}"/>, with a rule attribute (deriving from
     /// <see cref="PropertyValidationAttribute"/>) naming a rule interface that derives from this one.</para>
-    /// <para>Conventions: only on a lookup, enum or nullable enum property (<see cref="UnitTests.DomainConventions"/>);
+    /// <para>Conventions: only on a lookup, enum or nullable enum property (<see cref="Conventions.DomainConventions"/>);
     /// the property's value type is assignable to <see cref="CandidateType"/> (checked when the validation engine is
     /// built). The predicate is called for every candidate of a list: keep it cheap and synchronous (cache what it reads
     /// from injected services).</para>
