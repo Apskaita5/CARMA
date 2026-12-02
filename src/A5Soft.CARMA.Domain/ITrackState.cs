@@ -19,7 +19,10 @@ namespace A5Soft.CARMA.Domain
         /// object to track whether any business rules are currently broken for this object.
         /// </para><para>
         /// You can override this property to provide more sophisticated
-        /// implementations of the behavior. 
+        /// implementations of the behavior.</para>
+        /// <para>Rules run when a property changes: a new object, a copy or one rebuilt from its DTO reports true until
+        /// <see cref="CheckRules"/> runs. Before saving, a use case calls the root's <see cref="CheckRules"/> (which
+        /// cascades to the children) after merging, and only then trusts this property (or <see cref="IsSavable"/>).
         /// </para>
         /// </remarks>
         /// <returns>A value indicating if the object is currently valid.</returns>
@@ -150,14 +153,14 @@ namespace A5Soft.CARMA.Domain
         bool IsDeleted { get; }
 
         /// <summary>
-        /// Returns true if this object is both dirty and valid.
+        /// Returns true if this object is both dirty and valid; or, if it is deleted, true if it is stored (an
+        /// existing entity), as a deletion stores no data to validate.
         /// </summary>
         /// <remarks>
         /// An object is considered dirty (changed) if <see cref="IsDirty" /> returns true. It is
-        /// considered valid if IsValid returns true. The IsSavable property is
-        /// a combination of these two properties. 
+        /// considered valid if IsValid returns true. A deleted new entity is never savable: there is nothing to delete.
         /// </remarks>
-        /// <returns>A value indicating if this object is both dirty and valid.</returns>
+        /// <returns>A value indicating if this object is both dirty and valid (or deleted and stored).</returns>
         bool IsSavable { get; }
         
         /// <summary>
@@ -173,8 +176,10 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Gets a collection of properties that are not allowed to be written due to the current entity state.
         /// </summary>
-        /// <remarks>Override this property to implement property locking logic.
-        /// This property is meant for UI only to conditionally disable UI controls for locked properties.</remarks>
+        /// <remarks>Override this property to implement property locking logic. The UI disables the controls of
+        /// locked properties; the value setters refuse to change them (quietly: <see cref="CanWriteProperty"/>), which a
+        /// merge of untrusted data relies on, so that a locked value is never "forced" by writing its field
+        /// directly.</remarks>
         string[] LockedProperties { get; }
 
 
@@ -184,13 +189,6 @@ namespace A5Soft.CARMA.Domain
         /// <param name="propertyName">a name of the property to check for the write access</param>
         /// <returns>a value indicating whether the current entity state allows changing the property specified</returns>
         bool CanWriteProperty(string propertyName);
-
-        /// <summary>
-        /// Sets a validation engine to use by the entity.
-        /// Shall be invoked after deserialization if a custom validation engine is used.
-        /// </summary>
-        /// <param name="validationEngineProvider">a validation engine provider to use</param>
-        void SetValidationEngine(IValidationEngineProvider validationEngineProvider);
 
         /// <summary>
         /// Forces check of all the business rules for the entity.

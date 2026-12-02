@@ -1,7 +1,7 @@
 using A5Soft.CARMA.Domain;
+using A5Soft.CARMA.Domain.Reflection;
 using System;
 using System.Collections.Concurrent;
-using System.Linq;
 using System.Linq.Expressions;
 
 namespace A5Soft.CARMA.Application.Navigation.Actions.Model
@@ -73,28 +73,20 @@ namespace A5Soft.CARMA.Application.Navigation.Actions.Model
 
         private static (Type, Func<object, IDomainEntityReference>) ForRow(Type rowType)
         {
-            var closed = FindBase(rowType, typeof(EntityQueryResultItemBase<>));
+            var closed = rowType.FindGenericBase(typeof(EntityQueryResultItemBase<>));
             return null == closed ? (null, null)
                 : (closed.GetGenericArguments()[0], Getter(closed, nameof(EntityQueryResultItemBase<object>.Id)));
         }
 
         private static (Type, Func<object, IDomainEntityReference>) ForReference(Type type)
         {
-            var contract = type.GetInterfaces().FirstOrDefault(i => i.IsGenericType
-                && i.GetGenericTypeDefinition() == typeof(IDomainEntity<>));
+            var contract = type.FindGenericInterface(typeof(IDomainEntity<>));
             if (null != contract)
                 return (contract.GetGenericArguments()[0], Getter(contract, nameof(IDomainEntity<object>.Id)));
 
-            var view = FindBase(type, typeof(EntityQueryResultBase<>));
+            var view = type.FindGenericBase(typeof(EntityQueryResultBase<>));
             return null == view ? (null, null)
                 : (view.GetGenericArguments()[0], Getter(view, nameof(EntityQueryResultBase<object>.Id)));
-        }
-
-        private static Type FindBase(Type type, Type genericDefinition)
-        {
-            for (var current = type; null != current && current != typeof(object); current = current.BaseType)
-                if (current.IsGenericType && current.GetGenericTypeDefinition() == genericDefinition) return current;
-            return null;
         }
 
         private static Func<object, IDomainEntityReference> Getter(Type declaringType, string property)

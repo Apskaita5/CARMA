@@ -32,17 +32,21 @@ namespace A5Soft.CARMA.Application.Conventions
     /// <para>The built-in rules, by scope (the rule classes tell the details):</para>
     /// <list type="bullet">
     /// <item><b>Unit tests and startup</b> (reflection only): <see cref="CarmaRules.Authorization"/>,
-    /// <see cref="CarmaRules.LocalUseCase"/>, <see cref="CarmaRules.SingletonDependencies"/> (the security rules),
-    /// <see cref="CarmaRules.LocalMethodShape"/>, <see cref="CarmaRules.UseCaseSignature"/>,
-    /// <see cref="CarmaRules.IdentityType"/>, <see cref="CarmaRules.EntityToString"/>,
-    /// <see cref="CarmaRules.QueryRowImmutable"/>.</item>
+    /// <see cref="CarmaRules.LocalUseCase"/>, <see cref="CarmaRules.SingletonDependencies"/>,
+    /// <see cref="CarmaRules.NoStaticDomainState"/> (the security rules), <see cref="CarmaRules.LocalMethodShape"/>,
+    /// <see cref="CarmaRules.UseCaseSignature"/>, <see cref="CarmaRules.IdentityType"/>,
+    /// <see cref="CarmaRules.EntityToString"/>, <see cref="CarmaRules.QueryRowImmutable"/>,
+    /// <see cref="CarmaRules.RepositoryShape"/> (the walk of its values in unit tests only),
+    /// <see cref="CarmaRules.ChildFields"/>, <see cref="CarmaRules.DomainObjectShape"/>.</item>
     /// <item><b>Unit tests only</b>: <see cref="CarmaRules.LocalMethodInvoker"/> (compiles),
     /// <see cref="CarmaRules.WireSerializability"/> and <see cref="CarmaRules.LookupShape"/> (Json contracts, the most
     /// costly), <see cref="CarmaRules.DomainMetadata"/> (also run when metadata is built),
     /// <see cref="CarmaRules.MetadataTextFormat"/> and <see cref="CarmaRules.ResourceKeys"/> (texts, in every culture),
     /// <see cref="CarmaRules.ResourceUsage"/> and <see cref="CarmaRules.SessionLogging"/> (warnings),
     /// <see cref="CarmaRules.Actions"/>, <see cref="CarmaRules.Forms"/> and <see cref="CarmaRules.UserMenu"/> (checked
-    /// at startup by their catalogs anyway), <see cref="CarmaRules.PluginAcceptance"/> (a plugin given its host).</item>
+    /// at startup by their catalogs anyway), <see cref="CarmaRules.PluginAcceptance"/> (a plugin given its host),
+    /// <see cref="CarmaRules.TrackedSetters"/> (reads IL), <see cref="CarmaRules.DtoShape"/> (Json contracts),
+    /// <see cref="CarmaRules.DtoRoundTrip"/> (on samples: creates instances).</item>
     /// <item><b>Over a container</b>: <see cref="CarmaRules.ServiceResolution"/>, <see cref="CarmaRules.MainMenuBuild"/>,
     /// <see cref="CarmaRules.UserMenuBuild"/>, <see cref="CarmaRules.ExceptionFactory"/> (or over a factory).</item>
     /// </list>
@@ -75,11 +79,11 @@ namespace A5Soft.CARMA.Application.Conventions
             {
                 new AuthorizationRule(), new LocalUseCaseRule(), new SingletonDependenciesRule(),
                 new LocalMethodShapeRule(), new LocalMethodInvokerRule(), new UseCaseSignatureRule(),
-                new WireSerializabilityRule(), new LookupShapeRule(), new IdentityTypeRule(), new EntityToStringRule(),
-                new QueryRowImmutableRule(), new SessionLoggingRule(), new MetadataTextFormatRule(),
-                new ResourceKeysRule(), new ResourceUsageRule(), new ActionsRule(), new FormsRule(), new UserMenuRule(),
-                new PluginAcceptanceRule(), new ServiceResolutionRule(), new MainMenuBuildRule(), new UserMenuBuildRule(),
-                new ExceptionFactoryRule()
+                new WireSerializabilityRule(), new LookupShapeRule(), new RepositoryShapeRule(), new DtoShapeRule(),
+                new DtoRoundTripRule(), new IdentityTypeRule(), new EntityToStringRule(), new QueryRowImmutableRule(),
+                new SessionLoggingRule(), new MetadataTextFormatRule(), new ResourceKeysRule(), new ResourceUsageRule(),
+                new ActionsRule(), new FormsRule(), new UserMenuRule(), new PluginAcceptanceRule(),
+                new ServiceResolutionRule(), new MainMenuBuildRule(), new UserMenuBuildRule(), new ExceptionFactoryRule()
             })
             .ToList();
 

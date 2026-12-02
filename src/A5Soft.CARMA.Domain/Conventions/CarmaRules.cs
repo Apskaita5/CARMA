@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -56,6 +56,20 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// </summary>
         public const string SingletonDependencies = "Carma.SingletonDependencies";
 
+        /// <summary>
+        /// <para><b>Checks:</b> domain objects, DTOs, lookups and query results (and their items) hold no shared mutable
+        /// state: every static field is readonly, of an immutable type (a primitive, string, decimal, date and time, Guid,
+        /// enum, identity, delegate, an immutable collection, or a read-only collection interface of immutable values).
+        /// Constants are fine.</para>
+        /// <para><b>Runs:</b> unit tests and startup; an error; a security rule: on a server, a static is shared by every
+        /// user and tenant.</para>
+        /// <para><b>Fix:</b> make it an instance field, a constant, or a readonly field of an immutable type; keep a
+        /// cache in a scoped service (or the lookup cache).</para>
+        /// <para><b>Excuse:</b> on the field or the type, in the app's code only, e.g. a thread-safe cache of reflection
+        /// data that holds nothing of a user or tenant; never disabled.</para>
+        /// </summary>
+        public const string NoStaticDomainState = "Carma.NoStaticDomainState";
+
         #endregion
 
         #region Use cases
@@ -109,6 +123,22 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// <para><b>Excuse:</b> on the property at fault or on the lookup.</para>
         /// </summary>
         public const string LookupShape = "Carma.LookupShape";
+
+        /// <summary>
+        /// <para><b>Checks:</b> a repository interface ([Repository]) is a service ([Service]) of methods only, each
+        /// returning <c>Task</c> or <c>Task&lt;T&gt;</c>, with a cancellation token only as its last parameter, no ref
+        /// or out parameters and no generic methods; its parameters and results hold no domain object (DTOs only), no
+        /// domain context or provider, no deferred query (IQueryable), expression, delegate, stream (use FileContent) or
+        /// untyped value (object). In unit tests, they are also walked as serialized, at any depth, as a use case's are
+        /// (<see cref="WireSerializability"/>), but no domain object is allowed anywhere. A service interface named
+        /// <c>…Repository</c> that is not marked is a warning: its shape is not checked.</para>
+        /// <para><b>Runs:</b> unit tests (all) and startup (the signatures, without the walk); an error, the unmarked
+        /// repository a warning.</para>
+        /// <para><b>Fix:</b> take and return the entity's DTO, a POCO or primitives; materialize queries; mark the
+        /// repository.</para>
+        /// <para><b>Excuse:</b> on the method or the repository interface.</para>
+        /// </summary>
+        public const string RepositoryShape = "Carma.RepositoryShape";
 
         #endregion
 
@@ -197,6 +227,80 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// several resource libraries disables the rule.</para>
         /// </summary>
         public const string ResourceUsage = "Carma.ResourceUsage";
+
+        #endregion
+
+        #region Domain objects
+
+        /// <summary>
+        /// <para><b>Checks:</b> a field marked [ChildField] is a domain object's, names a property of the type that can
+        /// return it, and is of a trackable type (ITrackState, INotifyPropertyChanged, IBindingList or
+        /// INotifyCollectionChanged); a property has one child field; and every instance field of a domain object that
+        /// holds a stateful child (ITrackState: a domain object, a DomainBindingList) is marked [ChildField], or its
+        /// changes, validity and dirtiness do not cascade to the parent.</para>
+        /// <para><b>Runs:</b> unit tests and startup; an error. A duplicate child field also throws when the type is
+        /// first created.</para>
+        /// <para><b>Fix:</b> mark the field <c>[ChildField(nameof(Property))]</c>, or correct the property's name or
+        /// type.</para>
+        /// <para><b>Excuse:</b> on the field or the type.</para>
+        /// </summary>
+        public const string ChildFields = "Carma.ChildFields";
+
+        /// <summary>
+        /// <para><b>Checks:</b> a domain object is not [Serializable], has no public instance fields and no
+        /// auto-properties with a settable (non-private) accessor, which bypass tracking; a concrete one derives from
+        /// <c>DomainObject&lt;T&gt;</c> with <c>T</c> the type itself; one with a DTO has a constructor
+        /// <c>(TDto, IDomainContext)</c>, and its DTO a public parameterless constructor (or a [SerializationConstructor])
+        /// and a constructor taking the domain object.</para>
+        /// <para><b>Runs:</b> unit tests and startup; an error.</para>
+        /// <para><b>Fix:</b> as the message tells: a private backing field behind a tracked property; the missing
+        /// constructor.</para>
+        /// <para><b>Excuse:</b> on the member or the type.</para>
+        /// </summary>
+        public const string DomainObjectShape = "Carma.DomainObjectShape";
+
+        /// <summary>
+        /// <para><b>Checks</b> (by the setters' IL): every non-private property setter of a domain object calls a value
+        /// setter (<c>Set…PropertyValue</c>, <c>SetObjectPropertyValue</c>, <c>ApplyValue</c>) or
+        /// <c>PropertyHasChanged</c>, <c>PropertiesHaveChanged</c> or <c>MarkDirty</c>, directly or through a method of
+        /// the type (a few levels deep); a value setter is passed the property's own name (when passed as a literal),
+        /// and the field its getter returns (when the getter returns a single field); a child property (its field marked
+        /// [ChildField]) is set by <c>SetChildPropertyValue</c>, and a generic setter (<c>SetObjectPropertyValue</c>,
+        /// <c>ApplyValue</c>) is never given a child or a lookup type.</para>
+        /// <para><b>Runs:</b> unit tests; an error. A heuristic: it reads what the setter calls, not what it
+        /// means.</para>
+        /// <para><b>Fix:</b> set the value through its value setter, the property's own field and name.</para>
+        /// <para><b>Excuse:</b> on the property or the type, e.g. a property of transient UI state that is not
+        /// stored.</para>
+        /// </summary>
+        public const string TrackedSetters = "Carma.TrackedSetters";
+
+        /// <summary>
+        /// <para><b>Checks:</b> the DTO of every domain object (<c>DomainObject&lt;T, TDto&gt;</c>) is walked as
+        /// serialized, at any depth, as a use case's values are (<see cref="WireSerializability"/>), but no domain object
+        /// is allowed anywhere: a DTO holds DTOs, POCOs and primitives only.</para>
+        /// <para><b>Runs:</b> unit tests; an error.</para>
+        /// <para><b>Fix:</b> carry the child's DTO (or its identity) instead of the domain object; make the value
+        /// serializable.</para>
+        /// <para><b>Excuse:</b> on the domain object type.</para>
+        /// </summary>
+        public const string DtoShape = "Carma.DtoShape";
+
+        /// <summary>
+        /// <para><b>Checks</b> (on samples): no data is lost between a domain object and its DTO. A sample of the domain
+        /// object (stored, with one live and one deleted child in each child list) has every stored field (every
+        /// instance field outside the framework not marked [NotStored]) filled with a distinct value; it goes through
+        /// <c>ToDto</c>, the data portal's JSON serialization and back, and <c>ToEntity</c>; every stored field must come
+        /// back equal. Then a sample DTO goes through <c>ToEntity</c> and <c>ToDto</c>, and every property must come
+        /// back equal (a DTO property the domain object does not read, or <c>ToDto</c> does not write).</para>
+        /// <para><b>Runs:</b> unit tests; an error for data lost; a warning for a type it cannot test (no sample of the
+        /// type or of a field's type, or the round trip throws).</para>
+        /// <para><b>Fix:</b> map the field in the DTO, its constructor taking the domain object and the domain
+        /// object's constructor taking the DTO; mark a cache or transient field [NotStored]; give a sample factory for a
+        /// type it cannot create (<see cref="ConventionOptions.Samples"/>).</para>
+        /// <para><b>Excuse:</b> on the domain object type.</para>
+        /// </summary>
+        public const string DtoRoundTrip = "Carma.DtoRoundTrip";
 
         #endregion
 
@@ -302,11 +406,13 @@ namespace A5Soft.CARMA.Domain.Conventions
 
 
         /// <summary>
-        /// Gets the names of the security rules: <see cref="Authorization"/>, <see cref="LocalUseCase"/> and
-        /// <see cref="SingletonDependencies"/>. They cannot be disabled, and a plugin cannot suppress them.
+        /// Gets the names of the security rules: <see cref="Authorization"/>, <see cref="LocalUseCase"/>,
+        /// <see cref="SingletonDependencies"/> and <see cref="NoStaticDomainState"/>. They cannot be disabled, and a
+        /// plugin cannot suppress them.
         /// </summary>
         public static IReadOnlyCollection<string> SecurityRules { get; } = new HashSet<string>(
-            new[] { Authorization, LocalUseCase, SingletonDependencies }, StringComparer.OrdinalIgnoreCase);
+            new[] { Authorization, LocalUseCase, SingletonDependencies, NoStaticDomainState },
+            StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Gets the names of every framework rule (the constants of this class).</summary>
         internal static IReadOnlyCollection<string> All { get; } = new HashSet<string>(typeof(CarmaRules)

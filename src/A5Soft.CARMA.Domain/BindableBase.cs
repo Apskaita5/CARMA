@@ -5,10 +5,9 @@ using System.ComponentModel;
 namespace A5Soft.CARMA.Domain
 {
     /// <summary>
-    /// This class implements INotifyPropertyChanged  and INotifyPropertyChanging in a 
-    /// serialization-safe manner.
+    /// This class implements INotifyPropertyChanged and INotifyPropertyChanging. A domain object is never serialized:
+    /// its state crosses a boundary as its DTO.
     /// </summary>
-    [Serializable]
     public abstract class BindableBase : INotifyPropertyChanged, INotifyPropertyChanging, IDomainObject, IBindable
     {
         /// <summary>
@@ -20,11 +19,12 @@ namespace A5Soft.CARMA.Domain
         private bool _notifyPropertyChangedEnabled = false;
         private bool _notifyPropertyChangingEnabled = false;
         private BindingMode _bindingMode = BindingMode.WinForms;
-        [NonSerialized]
         private int _suspendBinding = 0;
 
 
         /// <inheritdoc cref="IBindable.NotifyPropertyChangedEnabled" />
+        /// <remarks>Off by default: a root object raises no PropertyChanged until the UI binding it turns it on (a
+        /// child is turned on by its parent); server side code needs none.</remarks>
         [IgnorePropertyMetadata]
         public bool NotifyPropertyChangedEnabled
         {
@@ -102,49 +102,8 @@ namespace A5Soft.CARMA.Domain
 
         #region INotifyPropertyChanged
 
-        [NonSerialized()]
-        private PropertyChangedEventHandler _nonSerializableChangedHandlers;
-        private PropertyChangedEventHandler _serializableChangedHandlers;
-
-        /// <summary>
-        /// Implements a serialization-safe PropertyChanged event.
-        /// </summary>
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Design",
-          "CA1062:ValidateArgumentsOfPublicMethods")]
-        public event PropertyChangedEventHandler PropertyChanged
-        {
-            add
-            {
-                if (ShouldHandlerSerialize(value))
-                    _serializableChangedHandlers = (PropertyChangedEventHandler)
-                      System.Delegate.Combine(_serializableChangedHandlers, value);
-                else
-                    _nonSerializableChangedHandlers = (PropertyChangedEventHandler)
-                      System.Delegate.Combine(_nonSerializableChangedHandlers, value);
-            }
-            remove
-            {
-                if (ShouldHandlerSerialize(value))
-                    _serializableChangedHandlers = (PropertyChangedEventHandler)
-                      System.Delegate.Remove(_serializableChangedHandlers, value);
-                else
-                    _nonSerializableChangedHandlers = (PropertyChangedEventHandler)
-                      System.Delegate.Remove(_nonSerializableChangedHandlers, value);
-            }
-        }
-
-
-        /// <summary>
-        /// Override this method to change the default logic for determining 
-        /// if the event handler should be serialized
-        /// </summary>
-        /// <param name="value">the event handler to review</param>
-        protected virtual bool ShouldHandlerSerialize(PropertyChangedEventHandler value)
-        {
-            return value.Method.IsPublic &&
-                   value.Method.DeclaringType != null &&
-                   (value.Method.DeclaringType.IsSerializable || value.Method.IsStatic);
-        }
+        /// <inheritdoc cref="INotifyPropertyChanged.PropertyChanged" />
+        public event PropertyChangedEventHandler PropertyChanged;
 
         /// <summary>
         /// Call this method to raise the PropertyChanged event for a specific property.
@@ -158,10 +117,7 @@ namespace A5Soft.CARMA.Domain
         {
             if (NotifyPropertyChangedEnabled && _suspendBinding < 1)
             {
-                _nonSerializableChangedHandlers?.Invoke(this,
-                    new PropertyChangedEventArgs(propertyName));
-                _serializableChangedHandlers?.Invoke(this,
-                    new PropertyChangedEventArgs(propertyName));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
             }
         }
 
@@ -186,19 +142,13 @@ namespace A5Soft.CARMA.Domain
             {
                 if (_bindingMode == BindingMode.WinForms)
                 {
-                    _nonSerializableChangedHandlers?.Invoke(this,
-                        new PropertyChangedEventArgs(propertyNames[0]));
-                    _serializableChangedHandlers?.Invoke(this,
-                        new PropertyChangedEventArgs(propertyNames[0]));
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyNames[0]));
                 }
                 else
                 {
                     foreach (var propertyName in propertyNames)
                     {
-                        _nonSerializableChangedHandlers?.Invoke(this,
-                            new PropertyChangedEventArgs(propertyName));
-                        _serializableChangedHandlers?.Invoke(this,
-                            new PropertyChangedEventArgs(propertyName));
+                        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
                     }
                 }
             }
@@ -221,37 +171,8 @@ namespace A5Soft.CARMA.Domain
 
         #region INotifyPropertyChanging
 
-        [NonSerialized()]
-        private PropertyChangingEventHandler _nonSerializableChangingHandlers;
-        private PropertyChangingEventHandler _serializableChangingHandlers;
-
-        /// <summary>
-        /// Implements a serialization-safe PropertyChanging event.
-        /// </summary>
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Design",
-          "CA1062:ValidateArgumentsOfPublicMethods")]
-        public event PropertyChangingEventHandler PropertyChanging
-        {
-            add
-            {
-                if (ShouldHandlerSerialize(value))
-                    _serializableChangingHandlers = (PropertyChangingEventHandler)
-                      System.Delegate.Combine(_serializableChangingHandlers, value);
-                else
-                    _nonSerializableChangingHandlers = (PropertyChangingEventHandler)
-                      System.Delegate.Combine(_nonSerializableChangingHandlers, value);
-            }
-            remove
-            {
-                if (ShouldHandlerSerialize(value))
-                    _serializableChangingHandlers = (PropertyChangingEventHandler)
-                      System.Delegate.Remove(_serializableChangingHandlers, value);
-                else
-                    _nonSerializableChangingHandlers = (PropertyChangingEventHandler)
-                      System.Delegate.Remove(_nonSerializableChangingHandlers, value);
-            }
-        }
-
+        /// <inheritdoc cref="INotifyPropertyChanging.PropertyChanging" />
+        public event PropertyChangingEventHandler PropertyChanging;
 
         /// <summary>
         /// Call this method to raise the PropertyChanging event for all object properties.
@@ -278,10 +199,7 @@ namespace A5Soft.CARMA.Domain
         {
             if (NotifyPropertyChangingEnabled && _suspendBinding < 1)
             {
-                _nonSerializableChangingHandlers?.Invoke(this,
-                    new PropertyChangingEventArgs(propertyName));
-                _serializableChangingHandlers?.Invoke(this,
-                    new PropertyChangingEventArgs(propertyName));
+                PropertyChanging?.Invoke(this, new PropertyChangingEventArgs(propertyName));
             }
         }
 
@@ -299,25 +217,9 @@ namespace A5Soft.CARMA.Domain
             {
                 foreach (var propertyName in propertyNames)
                 {
-                    _nonSerializableChangingHandlers?.Invoke(this,
-                        new PropertyChangingEventArgs(propertyName));
-                    _serializableChangingHandlers?.Invoke(this,
-                        new PropertyChangingEventArgs(propertyName));
+                    PropertyChanging?.Invoke(this, new PropertyChangingEventArgs(propertyName));
                 }
             }
-        }
-
-        /// <summary>
-        /// Override this method to change the default logic for determining 
-        /// if the event handler should be serialized
-        /// </summary>
-        /// <param name="value">the event handler to review</param>
-        /// <returns></returns>
-        protected virtual bool ShouldHandlerSerialize(PropertyChangingEventHandler value)
-        {
-            return value.Method.IsPublic &&
-                   value.Method.DeclaringType != null &&
-                   (value.Method.DeclaringType.IsSerializable || value.Method.IsStatic);
         }
 
         #endregion

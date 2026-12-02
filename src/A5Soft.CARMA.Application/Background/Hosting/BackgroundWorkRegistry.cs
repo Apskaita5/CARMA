@@ -11,6 +11,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using A5Soft.CARMA.Domain.Reflection;
 
 namespace A5Soft.CARMA.Application.Background.Hosting
 {
@@ -144,9 +145,8 @@ namespace A5Soft.CARMA.Application.Background.Hosting
                 .ToDictionary(p => p.Assembly, p => p.Id);
             string PluginOf(Type type) => pluginIds.TryGetValue(type.Assembly, out var id) ? id : null;
 
-            var handlerServices = services.Where(s => null == s.ImplementationInstance && null != s.InterfaceType
-                && s.InterfaceType.IsGenericType
-                && s.InterfaceType.GetGenericTypeDefinition() == typeof(IAppEventHandler<>)).ToList();
+            var handlerServices = services.Where(s => null == s.ImplementationInstance
+                && s.InterfaceType.IsGenericTypeOf(typeof(IAppEventHandler<>))).ToList();
             var cronServices = services.Where(s => null == s.ImplementationInstance
                 && s.InterfaceType == typeof(ICronJob)).ToList();
 

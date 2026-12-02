@@ -1,3 +1,4 @@
+using A5Soft.CARMA.Domain.Reflection;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -38,8 +39,7 @@ namespace A5Soft.CARMA.Application
                 && parameters[parameters.Length - 1].ParameterType == typeof(CancellationToken);
             ParameterTypes = parameters.Take(parameters.Length - (AcceptsCancellation ? 1 : 0))
                 .Select(p => p.ParameterType).ToList();
-            if (method.ReturnType.IsGenericType && method.ReturnType.GetGenericTypeDefinition() == typeof(Task<>))
-                ResultType = method.ReturnType.GetGenericArguments()[0];
+            ResultType = method.ReturnType.GetTaskResultType();
 
             var useCase = Expression.Parameter(typeof(object), "useCase");
             var arguments = Expression.Parameter(typeof(object[]), "arguments");
@@ -204,9 +204,7 @@ namespace A5Soft.CARMA.Application
 
         private static string Check(MethodInfo method)
         {
-            if (method.ReturnType != typeof(Task) && !(method.ReturnType.IsGenericType
-                && method.ReturnType.GetGenericTypeDefinition() == typeof(Task<>)))
-                return "does not return Task or Task<TResult>";
+            if (!method.ReturnType.IsTask()) return "does not return Task or Task<TResult>";
             if (method.ContainsGenericParameters) return "is generic: close it first";
 
             var parameters = method.GetParameters();

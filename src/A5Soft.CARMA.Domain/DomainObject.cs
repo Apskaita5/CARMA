@@ -3,12 +3,17 @@ using A5Soft.CARMA.Domain.Internal;
 using A5Soft.CARMA.Domain.Math;
 using A5Soft.CARMA.Domain.Metadata;
 using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
+using A5Soft.CARMA.Domain.Reflection;
 using A5Soft.CARMA.Domain.Rules;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace A5Soft.CARMA.Domain
 {
@@ -16,10 +21,30 @@ namespace A5Soft.CARMA.Domain
     /// a base class for all domain objects that needs to track their state
     /// </summary>
     /// <typeparam name="T">type of the domain entity implementation</typeparam>
-    /// <remarks>inherit from this class for entities that have no identity
-    /// (only one instance per domain, e.g. some common settings) and no auditing functionality
-    /// Domain objects cannot contain new-hidden properties</remarks>
-    [Serializable]
+    /// <remarks>
+    /// <para>Inherit from this class for entities that have no identity (only one instance per domain, e.g. some common
+    /// settings) and no auditing functionality. Domain objects cannot contain new-hidden properties. A domain object is
+    /// never serialized: its state crosses a boundary as its DTO.</para>
+    /// <para>Conventions that no convention rule can check (the checked ones: <see cref="Conventions.CarmaRules"/>):</para>
+    /// <list type="bullet">
+    /// <item><b>Untrusted instances.</b> An object rebuilt from a client's DTO (as the data portal delivers it) is
+    /// untrusted: its identity, state flags, lookups and deleted children are claims. A use case creates a trusted
+    /// instance (a new one, or the stored one fetched with the same row-level authorization as a fetch), merges the
+    /// untrusted data into it through the property setters, and never saves the untrusted instance or its DTO.</item>
+    /// <item><b>Validate before saving.</b> Rules run when a property changes, so a new, copied or rebuilt object
+    /// reports <see cref="IsValid"/> true until <see cref="CheckRules"/> runs. After a merge, the root's
+    /// <see cref="CheckRules"/> (which cascades) runs before <see cref="IsSavable"/> is trusted.</item>
+    /// <item><b>Constructors.</b> <see cref="Initialize"/> runs in the base constructor, before the derived
+    /// constructor's body: no derived field is assigned yet. DTO and copy constructors assign fields directly (never
+    /// through the setters, which would mark the object dirty, nor <see cref="PropertyHasChanged"/>), then call
+    /// <see cref="RegisterCurrentChildValues"/>.</item>
+    /// <item><b>Lifetime.</b> A domain object belongs to one request (one user) and one thread: it is not thread safe.
+    /// It is never kept in a singleton service, a static field or a shared cache (lookups have their own cache).</item>
+    /// <item><b>Binding.</b> <see cref="BindableBase.NotifyPropertyChangedEnabled"/> is off for a root until the UI
+    /// turns it on (children are turned on by their parent). A long-lived subscriber to an object's events
+    /// unsubscribes, or it keeps the object alive.</item>
+    /// </list>
+    /// </remarks>
     public abstract class DomainObject<T>
         : BindableBase, ITrackState, IChildInternal, IBindableChildInt, INotifyChildChanged, IDataErrorInfo
         where T : DomainObject<T>
@@ -44,9 +69,13 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <summary>
-        /// Creates a copy of the domain object.
+        /// Creates a new domain object based on another one ("copy as new", e.g. copy an invoice): a new instance,
+        /// dirty, not deleted and not a child, whatever the state of the object copied.
         /// </summary>
         /// <param name="objectToCopy">a domain object to copy</param>
+        /// <remarks>A derived copy constructor copies only what the new instance can safely reuse (never an identity,
+        /// audit data or state), copies its child lists as new children, and calls
+        /// <see cref="RegisterCurrentChildValues"/> after assigning its child fields.</remarks>
         [DebuggerHidden]
         [DebuggerStepThrough]
         protected DomainObject(T objectToCopy)
@@ -68,8 +97,9 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Override this method to set up event handlers so user code in a partial class
         /// can respond to events raised by generated code.
-        /// If child objects are initialized, invoke RegisterChildValue method.
         /// </summary>
+        /// <remarks>Runs in the base constructor, before the derived constructor's body: no derived field is assigned
+        /// yet. Child fields are registered by the derived constructor (<see cref="RegisterCurrentChildValues"/>).</remarks>
         protected virtual void Initialize()
         { /* allows subclass to initialize events before any other activity occurs */ }
 
@@ -77,36 +107,16 @@ namespace A5Soft.CARMA.Domain
 
         #region IsDeleted, IsDirty, IsValid, IsSavable, ContainsNewData, HasWarnings, BrokenRules
 
-        // keep track of whether we are deleted or dirty (isNew is defined by identity)
+        // keep track of whether we are deleted or dirty (an entity's IsNew is a flag of DomainEntity)
         private bool _isDeleted;
         private bool _containsNewData;
         private bool _isDirty = true;
         private static readonly string[] _noLockedProperties = new string[] { };
-
-        [NonSerialized]
         private BrokenRulesManager<T> _brokenRules;
-        [NonSerialized]
         private int _suspendValidation = 0;
 
 
-        private BrokenRulesManager<T> RulesManager {
-            get
-            {
-                if (null == _brokenRules)
-                {
-                    _brokenRules = new BrokenRulesManager<T>((T)this, null);
-                }
-
-                return _brokenRules;
-            }
-        }
-
-        /// <inheritdoc cref="ITrackState.SetValidationEngine" />
-        public void SetValidationEngine(IValidationEngineProvider validationEngineProvider)
-        {
-            _brokenRules = new BrokenRulesManager<T>((T)this, validationEngineProvider);
-            _childrenManager.SetValidationEngine(validationEngineProvider);
-        }
+        private BrokenRulesManager<T> RulesManager => _brokenRules;
 
         /// <inheritdoc cref="ITrackState.IsDeleted" />
         [Browsable(false)]
@@ -302,7 +312,7 @@ namespace A5Soft.CARMA.Domain
         [Browsable(false)]
         [IgnorePropertyMetadata]
         public virtual bool IsSavable
-            => IsDirty && IsValid;
+            => IsDeleted || IsDirty && IsValid;   // a deletion stores no data to validate
 
         /// <inheritdoc cref="ITrackState.IsValid" />
         [Browsable(false)]
@@ -457,7 +467,6 @@ namespace A5Soft.CARMA.Domain
 
         #region Parent/Child link
 
-        [NonSerialized]
         private IDomainObject _parent;
         private bool _isChild;
 
@@ -521,29 +530,33 @@ namespace A5Soft.CARMA.Domain
         protected void RegisterCurrentChildValues() => _childrenManager.RestoreEventHooks();
 
         /// <summary>
-        /// Child field setter that shall be used to set child object fields (init or update)
-        /// of the following types:
+        /// Child field setter that shall be used to set (init or replace) child object fields, e.g. in a constructor,
+        /// without marking the object dirty or checking rules (use <see cref="SetChildPropertyValue{TValue}"/> for a
+        /// change). The field is the one marked [ChildField] for the property; its types:
         /// 1. BindableBase;
         /// 2. ITrackState;
         /// 3. Any other class type if its state should be tracked by hooking into its events and
         /// it implements INotifyPropertyChanging, NotifyPropertyChanged,  IBindingList or INotifyCollectionChanged.
         /// </summary>
         /// <typeparam name="TValue">a type of the child object</typeparam>
-        /// <param name="fieldName">a name of the field that the property value is stored by</param>
-        /// <param name="oldValue">current field value</param>
+        /// <param name="propertyName">the name of the property the child field is marked [ChildField] for (passed: a
+        /// constructor is no property)</param>
+        /// <param name="field">the child field (passed by ref)</param>
         /// <param name="newValue">new field value</param>
-        /// <param name="addEventHooks">whether to hook into the child object events</param>
-        protected void SetChildField<TValue>(string fieldName,
-            ref TValue oldValue, TValue newValue, bool addEventHooks = true)
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">no field is marked [ChildField] for the property, or the field
+        /// passed is not that one</exception>
+        protected void SetChildField<TValue>(string propertyName, ref TValue field, TValue newValue)
             where TValue : class
         {
-            if (fieldName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(fieldName));
+            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            _childrenManager.EnsureFieldFor(propertyName, field);
 
-            _childrenManager.UnregisterChildValueFor(fieldName);
+            _childrenManager.UnregisterChildValueFor(propertyName);
 
-            oldValue = newValue;
+            field = newValue;
 
-            _childrenManager.RegisterChildValueFor(fieldName);
+            _childrenManager.RegisterChildValueFor(propertyName);
         }
 
         #region Bubbling event Hooks
@@ -564,7 +577,7 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         protected override void OnBindingModeChanged()
         {
-            _childrenManager.OnBindingOptionsChanged();
+            _childrenManager?.OnBindingOptionsChanged();
         }
 
         /// <summary>
@@ -583,7 +596,6 @@ namespace A5Soft.CARMA.Domain
 
         #region Child Change Notification
 
-        [NonSerialized]
         private EventHandler<ChildChangedEventArgs> _childChangedHandlers;
 
         /// <summary>
@@ -613,7 +625,7 @@ namespace A5Soft.CARMA.Domain
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         protected virtual void OnChildChanged(ChildChangedEventArgs e)
         {
-            _childChangedHandlers?.Invoke(this, e); ;
+            _childChangedHandlers?.Invoke(this, e);
         }
 
         /// <summary>
@@ -633,27 +645,84 @@ namespace A5Soft.CARMA.Domain
 
         #endregion
 
-        #region Serialization Notification
+        #region Property Setters
 
-        [System.Runtime.Serialization.OnDeserialized]
-        private void OnDeserializedHandler(System.Runtime.Serialization.StreamingContext context)
+        // the names of the properties of each type (and their short names, for explicit interface implementations)
+        private static readonly ConcurrentDictionary<Type, HashSet<string>> _propertyNames =
+            new ConcurrentDictionary<Type, HashSet<string>>();
+
+
+        /// <summary>
+        /// Checks the name of the property a value setter is invoked for: a property of this object's type.
+        /// </summary>
+        /// <param name="propertyName">the name to check</param>
+        /// <returns>the name checked</returns>
+        /// <exception cref="ArgumentNullException">the name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name</exception>
+        /// <remarks>For an app defined value setter. The framework's value setters check the name when the value
+        /// changes (in <see cref="ApplyValue{TValue}"/>): a method that calls a setter without the name fails on the
+        /// first real change, not before.</remarks>
+        protected string EnsurePropertyName(string propertyName)
         {
-            _childrenManager = _childrenManager ?? new ChildrenManager<T>((T)this);
-            _childrenManager.RestoreEventHooks();
-            OnDeserialized(context);
+            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+
+            var names = _propertyNames.GetOrAdd(GetType(), GetPropertyNames);
+            if (!names.Contains(propertyName)) throw new InvalidOperationException(
+                $"Type {GetType().FullName} has no property {propertyName}: a value setter called from a method (rather " +
+                "than from the property's setter) is given the property's name, e.g. propertyName: nameof(Status).");
+
+            return propertyName;
+        }
+
+        private static HashSet<string> GetPropertyNames(Type type)
+        {
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in type.GetPropertiesInHierarchy())
+            {
+                _ = result.Add(property.Name);
+                // an explicit interface implementation is named after its interface
+                var dot = property.Name.LastIndexOf('.');
+                if (dot >= 0) _ = result.Add(property.Name.Substring(dot + 1));
+            }
+            return result;
         }
 
         /// <summary>
-        /// This method is called on a newly deserialized object after deserialization is complete.
+        /// Applies a changed value: unless the property is locked, raises PropertyChanging, assigns the field, marks the
+        /// object dirty and invokes the post processing (or <see cref="PropertyHasChanged"/>).
         /// </summary>
-        /// <param name="context">Serialization context object.</param>
-        [EditorBrowsable(EditorBrowsableState.Advanced)]
-        protected virtual void OnDeserialized(System.Runtime.Serialization.StreamingContext context)
-        { }
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name; or the value is a child
+        /// (a domain object or a list of them: <see cref="SetChildPropertyValue{TValue}"/>)</exception>
+        /// <remarks>Low level, for an app defined value setter (a type the framework has no setter for): it does no
+        /// equality check, so every call is a change, and the app setter compares the values first. Not for a child
+        /// (<see cref="SetChildPropertyValue{TValue}"/>), which it would not hook, nor a lookup
+        /// (<see cref="SetLookupPropertyValue{TValue, TRefValue}"/>), which is compared by its identity.</remarks>
+        protected bool ApplyValue<TValue>(string propertyName, ref TValue field, TValue value, Action postProcessing)
+        {
+            propertyName = EnsurePropertyName(propertyName);
+            if (value is ITrackState) throw new InvalidOperationException(
+                $"Property {propertyName} is set to a stateful object ({value.GetType().FullName}), which is a " +
+                "child: set it by SetChildPropertyValue, its field marked [ChildField].");
 
-        #endregion
+            if (!CanWriteProperty(propertyName))
+            {
+                // notify UI to update value back to the old one
+                OnPropertiesChanged(propertyName);
+                return false;
+            }
 
-        #region Property Setters
+            OnPropertyChanging(propertyName);
+            field = value;
+
+            // dirty whatever the post processing does: a change is never lost for want of a PropertyHasChanged
+            MarkDirty(true);
+            if (null != postProcessing) postProcessing();
+            else PropertyHasChanged(propertyName);
+
+            return true;
+        }
+
 
         /// <summary>
         /// Property setter that shall be used to set child object properties of the following types:
@@ -661,1357 +730,1001 @@ namespace A5Soft.CARMA.Domain
         /// 2. ITrackState;
         /// 3. Any other class type if its state should be tracked by hooking into its events and
         /// it implements INotifyPropertyChanging, NotifyPropertyChanged, IBindingList or INotifyCollectionChanged.
+        /// The field is the one marked [ChildField] for the property.
         /// </summary>
         /// <typeparam name="TValue">type of the child object</typeparam>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="fieldName">a name of the field that the property value is stored by</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="addEventHooks">whether to hook into the child object events</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, no [ChildField] for it, or
+        /// the field passed is not the one marked [ChildField] for it</exception>
         /// <remarks>Does the following:
         /// 1. Checks if the new and old values are not the same instance (if so, returns false);
         /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
         /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. UnRegisterChildValue for old value;
+        /// 4. Unhooks the old child;
         /// 5. Updates property value to the new one;
-        /// 6. RegisterChildValue for new value;
-        /// 7. Invokes post processing action or, if it's null, raises PropertyHasChanged
+        /// 6. Hooks the new child (sets its parent, binding options and event handlers);
+        /// 7. Marks the object dirty and invokes post processing action or, if it's null, PropertyHasChanged
         /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetChildPropertyValue<TValue>(string propertyName, string fieldName,
-            ref TValue oldValue, TValue newValue, bool addEventHooks = true, Action postProcessing = null)
+        protected bool SetChildPropertyValue<TValue>(ref TValue field, TValue newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
             where TValue : class
         {
-            if (fieldName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(fieldName));
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            propertyName = EnsurePropertyName(propertyName);
+            _childrenManager.EnsureFieldFor(propertyName, field);
 
-            if (!ReferenceEquals(oldValue, newValue))
+            if (ReferenceEquals(field, newValue)) return false;
+
+            if (!CanWriteProperty(propertyName))
             {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-
-                OnPropertyChanging(propertyName);
-
-                _childrenManager.UnregisterChildValueFor(fieldName);
-
-                oldValue = newValue;
-
-                _childrenManager.RegisterChildValueFor(fieldName);
-
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-
-                return true;
+                // notify UI to update value back to the old one
+                OnPropertiesChanged(propertyName);
+                return false;
             }
-            return false;
+
+            OnPropertyChanging(propertyName);
+
+            _childrenManager.UnregisterChildValueFor(propertyName);
+            field = newValue;
+            _childrenManager.RegisterChildValueFor(propertyName);
+
+            MarkDirty(true);
+            if (null != postProcessing) postProcessing();
+            else PropertyHasChanged(propertyName);
+
+            return true;
         }
 
         /// <summary>
         /// Property setter that shall be used to set ILookup properties.
         /// </summary>
         /// <typeparam name="TValue">type of the ILookup implementation</typeparam>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same, i.e. reference the same domain entity (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetLookupPropertyValue<TValue, TRefValue>(string propertyName, ref TValue oldValue, 
-            TValue newValue, Action postProcessing = null)
+        /// <typeparam name="TRefValue">type of the domain entity the lookup references</typeparam>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name</exception>
+        /// <remarks>
+        /// <para>Lookups are compared by the entity referenced (<see cref="ILookup{T}.Id"/>), not by instance: an equal
+        /// lookup fetched again is no change.</para>
+        /// <para>A lookup coming with untrusted data (a client's DTO, an import) is only a claimed reference: its
+        /// display data is the sender's, and the entity referenced may not exist, belong to another tenant or not be
+        /// accessible to the user. A merge resolves it again from the server's lookups (or cache) by its identity and
+        /// sets that instance; a repository checks the reference (a foreign key within the tenant).</para>
+        /// </remarks>
+        protected bool SetLookupPropertyValue<TValue, TRefValue>(ref TValue field, TValue newValue,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
             where TValue : ILookup<TRefValue>
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
-
             // by the entity referenced, not by instance: an equal lookup fetched again is no change
-            if (((ILookup<TRefValue>)oldValue)?.Id != ((ILookup<TRefValue>)newValue)?.Id)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
+            if (((ILookup<TRefValue>)field)?.Id == ((ILookup<TRefValue>)newValue)?.Id) return false;
 
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set nullable decimal properties.
+        /// Property setter that shall be used to set string properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
         /// <param name="ignoreCase">whether to ignore case when evaluating (but NOT setting) value</param>
         /// <param name="trimValue">whether to trim values when evaluating and setting value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref string oldValue, string newValue,
-            bool ignoreCase = false, bool trimValue = true, Action postProcessing = null)
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>
+        /// <para>Every value setter does the following:</para>
+        /// <list type="number">
+        /// <item>checks the property's name (a property of this type);</item>
+        /// <item>checks if the new and old values are the same, as stored (trimmed, rounded, without time etc.): if so,
+        /// returns false;</item>
+        /// <item>checks if the property is not locked due to the entity state (<see cref="CanWriteProperty"/>): if it is,
+        /// raises a binding event (for the UI to show the old value back) and returns false, without an error;</item>
+        /// <item>raises OnPropertyChanging (i.e. binding event);</item>
+        /// <item>updates the field to the new value (as stored);</item>
+        /// <item>marks the object dirty, and invokes the post processing action or, if it's null,
+        /// <see cref="PropertyHasChanged"/> (i.e. checks rules and raises binding event).</item>
+        /// </list>
+        /// <para>Conventions of their use (see also the class remarks):</para>
+        /// <list type="bullet">
+        /// <item>A property's state changes only through its setter: never assign a property's backing field outside a
+        /// constructor, or a cached calculated field's own recalculation method, which assigns it and raises
+        /// <see cref="PropertyHasChanged"/> itself if the value has changed.</item>
+        /// <item>Called from the property's setter, the compiler gives the property's name. Called from a method (a state
+        /// change like <c>Post()</c>), the name is passed: <c>propertyName: nameof(Status)</c>; a wrong (or missing) name
+        /// throws when the value changes, not before.</item>
+        /// <item>A post processing action checks the property's rules and notifies (e.g. recalculates totals, then
+        /// calls <see cref="PropertiesHaveChanged"/> for every property affected); the object is marked dirty by the
+        /// setter either way.</item>
+        /// <item>A locked property is refused quietly: a merge of untrusted data relies on it, so it never writes the
+        /// field directly to "force" a value.</item>
+        /// <item>A decimal or double setter's <c>digits</c> are the property's round order (its
+        /// <see cref="Metadata.DataAnnotations.DataKindAttribute"/>), so that a value is compared and stored as it will be
+        /// persisted.</item>
+        /// <item>A <see cref="DateTime"/> setter keeps the date only unless told otherwise (<c>ignoreTime</c>); times are
+        /// stored in one kind throughout (UTC recommended: the date of a UTC time may differ from the local one).</item>
+        /// <item>An enum setter refuses a value its type does not define (for a [Flags] enum, any bit it does not
+        /// define).</item>
+        /// </list>
+        /// </remarks>
+        protected bool SetPropertyValue(ref string field, string newValue, bool ignoreCase = false,
+            bool trimValue = true, Action postProcessing = null, [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (StringValuesEqual(field, newValue, ignoreCase, trimValue)) return false;
 
-            if (!StringValuesEqual(oldValue, newValue, ignoreCase, trimValue))
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                
-                if (trimValue) oldValue = (newValue ?? String.Empty).Trim();
-                else oldValue = (newValue ?? String.Empty);
-                
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                
-                return true;
-            }
-            return false;
+            var value = trimValue ? (newValue ?? string.Empty).Trim() : newValue ?? string.Empty;
+            return ApplyValue(propertyName, ref field, value, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set char properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref char oldValue, char newValue, 
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref char field, char newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable char properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref char? oldValue, char? newValue, 
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref char? field, char? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set Guid properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref Guid oldValue, Guid newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref Guid field, Guid newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable Guid properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref Guid? oldValue, Guid? newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref Guid? field, Guid? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set int properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref int oldValue, int newValue, 
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref int field, int newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable int properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref int? oldValue, int? newValue, 
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref int? field, int? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set uint properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref uint oldValue, uint newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref uint field, uint newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable uint properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref uint? oldValue, uint? newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref uint? field, uint? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set int16 properties.
+        /// Property setter that shall be used to set short properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref short oldValue, short newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref short field, short newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set nullable int16 properties.
+        /// Property setter that shall be used to set nullable short properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref short? oldValue, short? newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref short? field, short? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set ushort properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref ushort oldValue, ushort newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref ushort field, ushort newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable ushort properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref ushort? oldValue, ushort? newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref ushort? field, ushort? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set byte properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref byte oldValue, byte newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref byte field, byte newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable byte properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref byte? oldValue, byte? newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref byte? field, byte? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set sbyte properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref sbyte oldValue, sbyte newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref sbyte field, sbyte newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable sbyte properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref sbyte? oldValue, sbyte? newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref sbyte? field, sbyte? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set int64 properties.
+        /// Property setter that shall be used to set long properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref long oldValue, long newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref long field, long newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set nullable int64 properties.
+        /// Property setter that shall be used to set nullable long properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref long? oldValue, long? newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref long? field, long? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false; 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false; 
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set ulong properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref ulong oldValue, ulong newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref ulong field, ulong newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false; 
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable ulong properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref ulong? oldValue, ulong? newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref ulong? field, ulong? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set decimal properties.
+        /// Property setter that shall be used to set decimal properties: compared and stored rounded.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="digits">number of significant digits to evaluate and set (using AccountingRound extension)</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected virtual bool SetPropertyValue(string propertyName, ref decimal oldValue, decimal newValue, 
-            int digits, Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="digits">the property's round order (decimal places), as its DataKind declares</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">the digits are not within 0 to 28</exception>
+        protected virtual bool SetPropertyValue(ref decimal field, decimal newValue, int digits,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            var value = newValue.AccountingRound(digits);
+            if (field.AccountingRound(digits) == value) return false;
 
-            if (oldValue.AccountingRound(digits) != newValue.AccountingRound(digits))
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue.AccountingRound(digits);
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, value, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set nullable decimal properties.
+        /// Property setter that shall be used to set nullable decimal properties: compared and stored rounded.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="digits">number of significant digits to evaluate and set (using AccountingRound extension)</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected virtual bool SetPropertyValue(string propertyName, ref decimal? oldValue, decimal? newValue,
-            int digits, Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="digits">the property's round order (decimal places), as its DataKind declares</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">the digits are not within 0 to 28</exception>
+        protected virtual bool SetPropertyValue(ref decimal? field, decimal? newValue, int digits,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            var value = newValue?.AccountingRound(digits);
+            if (field?.AccountingRound(digits) == value) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-
-            if (!oldValue.HasValue || !newValue.HasValue || 
-                oldValue.Value.AccountingRound(digits) != newValue.Value.AccountingRound(digits))
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                if (newValue.HasValue) oldValue = newValue.Value.AccountingRound(digits);
-                else oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, value, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set double properties.
+        /// Property setter that shall be used to set double properties: compared and stored rounded.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="digits">number of significant digits to evaluate and set (using AccountingRound extension)</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected virtual bool SetPropertyValue(string propertyName, ref double oldValue, double newValue,
-            int digits, Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="digits">the property's round order (decimal places), as its DataKind declares</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        /// <exception cref="ArgumentException">the new value is not a number (NaN or an infinity)</exception>
+        /// <exception cref="ArgumentOutOfRangeException">the digits are not within 0 to 15</exception>
+        protected virtual bool SetPropertyValue(ref double field, double newValue, int digits,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
             if (double.IsNaN(newValue) || double.IsInfinity(newValue)) throw new ArgumentException(
                 $"Property {propertyName} cannot be set to {newValue}: not a number.", nameof(newValue));
 
             // compared as stored: rounded, so that a value rounding to the stored one is no change
-            if (!oldValue.AccountingRound(digits).EqualsTo(newValue.AccountingRound(digits), digits))
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue.AccountingRound(digits);
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            var value = newValue.AccountingRound(digits);
+            if (field.AccountingRound(digits).EqualsTo(value, digits)) return false;
+
+            return ApplyValue(propertyName, ref field, value, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set nullable double properties.
+        /// Property setter that shall be used to set nullable double properties: compared and stored rounded.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="digits">number of significant digits to evaluate and set (using AccountingRound extension)</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected virtual bool SetPropertyValue(string propertyName, ref double? oldValue, double? newValue,
-            int digits, Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="digits">the property's round order (decimal places), as its DataKind declares</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        /// <exception cref="ArgumentException">the new value is not a number (NaN or an infinity)</exception>
+        /// <exception cref="ArgumentOutOfRangeException">the digits are not within 0 to 15</exception>
+        protected virtual bool SetPropertyValue(ref double? field, double? newValue, int digits,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
             if (newValue.HasValue && (double.IsNaN(newValue.Value) || double.IsInfinity(newValue.Value)))
                 throw new ArgumentException($"Property {propertyName} cannot be set to {newValue}: not a number.",
                     nameof(newValue));
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
+            if (!field.HasValue && !newValue.HasValue) return false;
 
             // compared as stored: rounded, so that a value rounding to the stored one is no change
-            if (!oldValue.HasValue || !newValue.HasValue ||
-                !oldValue.Value.AccountingRound(digits).EqualsTo(newValue.Value.AccountingRound(digits), digits))
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                if (newValue.HasValue) oldValue = newValue.Value.AccountingRound(digits);
-                else oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            var value = newValue?.AccountingRound(digits);
+            if (field.HasValue && value.HasValue
+                && field.Value.AccountingRound(digits).EqualsTo(value.Value, digits)) return false;
+
+            return ApplyValue(propertyName, ref field, value, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set DateTime properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="ignoreTime">whether to trim time part when evaluating and setting value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref DateTime oldValue, DateTime newValue,
-            bool ignoreTime = true, Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="ignoreTime">whether to keep (and compare) the date only</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref DateTime field, DateTime newValue, bool ignoreTime = true,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            var value = ignoreTime ? newValue.Date : newValue;
+            if ((ignoreTime ? field.Date : field) == value) return false;
 
-            bool sameValues;
-            if (ignoreTime) sameValues = (oldValue.Date == newValue.Date);
-            else sameValues = (oldValue == newValue);
-
-            if (!sameValues)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                if (ignoreTime) oldValue = newValue.Date;
-                else oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, value, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable DateTime properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="ignoreTime">whether to trim time part when evaluating and setting value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref DateTime? oldValue, DateTime? newValue,
-            bool ignoreTime = true, Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="ignoreTime">whether to keep (and compare) the date only</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref DateTime? field, DateTime? newValue, bool ignoreTime = true,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            var value = ignoreTime ? newValue?.Date : newValue;
+            if ((ignoreTime ? field?.Date : field) == value) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-
-            bool sameValues;
-            if (!oldValue.HasValue || !newValue.HasValue) sameValues = false;
-            else if (ignoreTime) sameValues = (oldValue.Value.Date == newValue.Value.Date);
-            else sameValues = (oldValue.Value == newValue.Value);
-
-            if (!sameValues)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                if (ignoreTime && newValue.HasValue) oldValue = newValue.Value.Date;
-                else oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, value, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set bool properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref bool oldValue, bool newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref bool field, bool newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
         /// Property setter that shall be used to set nullable bool properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetPropertyValue(string propertyName, ref bool? oldValue, bool? newValue,
-            Action postProcessing = null)
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref bool? field, bool? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
+            if (field == newValue) return false;
 
-            if (!oldValue.HasValue && !newValue.HasValue) return false;
-            if (oldValue != newValue)
-            {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
-            }
-            return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
-        /// Property setter that shall be used to set Enum properties.
+        /// Property setter that shall be used to set enum properties.
         /// </summary>
-        /// <param name="propertyName">a name of the property</param>
-        /// <param name="oldValue">current field value</param>
-        /// <param name="newValue">new field value</param>
-        /// <param name="postProcessing">an action to be executed after the property value is set;
-        /// if you specify the post processing action, it shall invoke PropertyHasChanged
-        /// (or PropertiesHaveChanged)</param>
-        /// <remarks>Does the following:
-        /// 1. Checks if the new and old values are the same (if so, returns false);
-        /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
-        /// 3. Raises OnPropertyChanging (i.e. binding event);
-        /// 4. Updates property value to the new one;
-        /// 5. Invokes post processing action or, if it's null, raises PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
-        /// <returns>true if the property has been changed, otherwise false</returns>
-        protected bool SetEnumPropertyValue<TEnum>(string propertyName, ref TEnum oldValue, TEnum newValue,
-            Action postProcessing = null) 
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        /// <typeparam name="TEnum">the enum type</typeparam>
+        /// <exception cref="InvalidOperationException">the type is not an enum</exception>
+        /// <exception cref="ArgumentOutOfRangeException">the value is not one the enum defines (for a [Flags] enum, it
+        /// has a bit the enum does not define)</exception>
+        protected bool SetEnumPropertyValue<TEnum>(ref TEnum field, TEnum newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
             where TEnum : struct, IConvertible
         {
-            if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
             if (!typeof(TEnum).IsEnum) throw new InvalidOperationException(
-                $"Method ApplyPropValue<T> only supports ENUM's while the type passed is {typeof(TEnum).FullName}.");
+                $"Method SetEnumPropertyValue<TEnum> only supports enums while the type passed is {typeof(TEnum).FullName}.");
+            if (!typeof(TEnum).GetEnumInfo().IsDefined(newValue)) throw new ArgumentOutOfRangeException(nameof(newValue),
+                newValue, $"Property {propertyName} cannot be set to {newValue}: not a value of {typeof(TEnum).FullName}.");
 
-            if (!EqualityComparer<TEnum>.Default.Equals(newValue, oldValue))
+            if (EqualityComparer<TEnum>.Default.Equals(newValue, field)) return false;
+
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
+        }
+
+        /// <summary>
+        /// Property setter that shall be used to set object properties, e.g. for <see cref="Files.FileContent"/>; not
+        /// for a child (<see cref="SetChildPropertyValue{TValue}"/>) nor a lookup
+        /// (<see cref="SetLookupPropertyValue{TValue, TRefValue}"/>). Compared by instance.
+        /// A disposable old value is not disposed by default (see <paramref name="disposeOld"/>).
+        /// </summary>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="disposeOld">whether to dispose old value (if its not null and IDisposable); only for a value the
+        /// object owns: a DTO made by ToDto shares the instance (it is not copied), and so does whoever still holds it,
+        /// whose value is disposed too</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>
+        /// <para>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a setter
+        /// does and the conventions of its use.</para>
+        /// <para>A <see cref="Files.FileContent"/> property is an upload (see the remarks of
+        /// <see cref="Files.FileContent"/>): null means nothing uploaded, never a deletion.</para>
+        /// </remarks>
+        /// <typeparam name="TValue">the object type</typeparam>
+        /// <exception cref="InvalidOperationException">the object is stateful (a domain object or a list of them),
+        /// which is a child (<see cref="SetChildPropertyValue{TValue}"/>); or a lookup
+        /// (<see cref="SetLookupPropertyValue{TValue, TRefValue}"/>)</exception>
+        protected bool SetObjectPropertyValue<TValue>(ref TValue field, TValue newValue,
+            bool disposeOld = false, Action postProcessing = null, [CallerMemberName] string propertyName = null)
+            where TValue : class
+        {
+            if (newValue is ITrackState) throw new InvalidOperationException(
+                $"Property {propertyName} is set to a stateful object ({newValue.GetType().FullName}), which is a " +
+                "child: set it by SetChildPropertyValue, its field marked [ChildField].");
+            if (null != newValue && newValue.GetType().IsLookup()) throw new InvalidOperationException(
+                $"Property {propertyName} is set to a lookup ({newValue.GetType().FullName}): set it by " +
+                "SetLookupPropertyValue, which compares lookups by the entity they reference.");
+
+            propertyName = EnsurePropertyName(propertyName);
+
+            if (null == field && null == newValue) return false;
+            if (null != field && null != newValue && ReferenceEquals(field, newValue)) return false;
+
+            if (!CanWriteProperty(propertyName))
             {
-                if (!CanWriteProperty(propertyName))
-                {
-                    // notify UI to update value back to the old one
-                    OnPropertiesChanged(propertyName);
-                    return false;
-                }
-                OnPropertyChanging(propertyName);
-                oldValue = newValue;
-                if (null != postProcessing) postProcessing();
-                else PropertyHasChanged(propertyName);
-                return true;
+                // notify UI to update value back to the old one
+                OnPropertiesChanged(propertyName);
+                return false;
             }
-            return false;
+
+            OnPropertyChanging(propertyName);
+
+            if (disposeOld && null != field && field is IDisposable disposable)
+                disposable.Dispose();
+
+            field = newValue;
+
+            MarkDirty(true);
+            if (null != postProcessing) postProcessing();
+            else PropertyHasChanged(propertyName);
+
+            return true;
         }
 
 
         private bool StringValuesEqual(string oldValue, string newValue, bool ignoreCase = false, bool trimValue = true)
         {
-            bool result;
+            var first = oldValue ?? string.Empty;
+            var second = newValue ?? string.Empty;
             if (trimValue)
             {
-                if (ignoreCase)
-                {
-                    result = ((oldValue ?? string.Empty).Trim()
-                        .Equals((newValue ?? string.Empty).Trim(), StringComparison.CurrentCultureIgnoreCase));
-                }
-                else
-                {
-                    result = ((oldValue ?? string.Empty).Trim()
-                        .Equals((newValue ?? string.Empty).Trim()));
-                }
-            }
-            else
-            {
-                if (ignoreCase)
-                {
-                    result = ((oldValue ?? string.Empty)
-                        .Equals((newValue ?? string.Empty), StringComparison.CurrentCultureIgnoreCase));
-                }
-                else
-                {
-                    result = ((oldValue ?? string.Empty)
-                        .Equals((newValue ?? string.Empty)));
-                }
+                first = first.Trim();
+                second = second.Trim();
             }
 
-            return result;
+            return ignoreCase
+                ? first.Equals(second, StringComparison.CurrentCultureIgnoreCase)
+                : first.Equals(second, StringComparison.Ordinal);
         }
 
         #endregion

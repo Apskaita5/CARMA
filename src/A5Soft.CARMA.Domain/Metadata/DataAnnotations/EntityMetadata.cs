@@ -71,7 +71,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
 
             Methods = new ReadOnlyDictionary<string, IMethodMetadata>(relevantMethods);
 
-            if (IsLookup(entityType)) LookupDisplay = new LookupDisplayMetadata(
+            if (entityType.IsLookup()) LookupDisplay = new LookupDisplayMetadata(
                 entityType.GetCustomAttribute<LookupDisplayAttribute>(true), Properties);
         }
 
@@ -132,13 +132,6 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         /// <inheritdoc cref="FindClassDescription(Type, out Type, out IReadOnlyList{Type})"/>
         internal static ClassDescriptionAttribute FindClassDescription(Type entityType, out Type declaredOn)
             => FindClassDescription(entityType, out declaredOn, out _);
-
-        /// <summary>
-        /// Gets whether a type is a lookup (implements <see cref="ILookup{T}"/>).
-        /// </summary>
-        internal static bool IsLookup(Type type)
-            => type.GetInterfaces().Concat(type.IsInterface ? new[] { type } : Array.Empty<Type>())
-                .Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ILookup<>));
 
         /// <summary>
         /// Gets the public instance properties that have metadata: all but those marked

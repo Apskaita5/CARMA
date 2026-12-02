@@ -94,7 +94,7 @@ namespace A5Soft.CARMA.Application.Conventions
 
         /// <summary>Gets the lookup types (among <see cref="TrustedWireTypes"/>).</summary>
         public IReadOnlyList<Type> LookupTypes => _lookupTypes ?? (_lookupTypes = Scan.TrustedWireTypes.Values
-            .Where(t => null != AssemblyScan.GetLookupEntityType(t))
+            .Where(DomainTypes.IsLookup)
             .ToList());
 
         /// <summary>Gets the entity types described by ToString() (entities, lookups, query results and items).</summary>

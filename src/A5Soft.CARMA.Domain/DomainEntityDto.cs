@@ -4,7 +4,7 @@ namespace A5Soft.CARMA.Domain
 {
     /// <summary>
     /// A default implementation of <see cref="IDomainEntityDto{T}"/>: a base class for the DTO
-    /// of a domain entity. Carries the identity and the state flags.
+    /// of a domain entity. Carries the identity (of a stored entity, or preset for an insert) and the state flags.
     /// </summary>
     /// <typeparam name="T">a type of the domain entity the DTO carries data for</typeparam>
     /// <remarks>
@@ -28,8 +28,9 @@ namespace A5Soft.CARMA.Domain
         {
             if (entity is IDomainEntity<T> domainEntity)
             {
-                Id = domainEntity.Id;
-                IsNew = domainEntity.IsNew;
+                // a new entity's identity, if any, is preset for its insert: never an Id, which only a stored one has
+                if (domainEntity.IsNew) PresetId = domainEntity.Id;
+                else Id = domainEntity.Id;
             }
         }
 
@@ -38,6 +39,6 @@ namespace A5Soft.CARMA.Domain
         public DomainEntityIdentity<T> Id { get; set; }
 
         /// <inheritdoc />
-        public bool IsNew { get; set; }
+        public DomainEntityIdentity<T> PresetId { get; set; }
     }
 }

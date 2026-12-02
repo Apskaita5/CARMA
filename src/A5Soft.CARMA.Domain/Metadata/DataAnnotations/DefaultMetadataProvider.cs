@@ -1,4 +1,5 @@
-﻿using System;
+﻿using A5Soft.CARMA.Domain.Reflection;
+using System;
 using System.Collections.Concurrent;
 
 namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
@@ -81,7 +82,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         {
             if (null == enumType) throw new ArgumentNullException(nameof(enumType));
 
-            var type = Nullable.GetUnderlyingType(enumType) ?? enumType;
+            var type = enumType.UnwrapNullable();
             if (!type.IsEnum) throw new ArgumentException(
                 $"Type {enumType.FullName} is not an enum type.", nameof(enumType));
 

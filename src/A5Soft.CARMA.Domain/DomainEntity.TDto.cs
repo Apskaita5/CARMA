@@ -1,5 +1,4 @@
 using System;
-using A5Soft.CARMA.Domain.Rules;
 
 namespace A5Soft.CARMA.Domain
 {
@@ -36,28 +35,48 @@ namespace A5Soft.CARMA.Domain
         /// <param name="dto">a DTO to take the identity and the state from</param>
         /// <param name="context">an app execution context</param>
         /// <exception cref="ArgumentNullException">the DTO is null</exception>
+        /// <exception cref="ArgumentException">the DTO has both an identity and a preset identity</exception>
+        /// <exception cref="InvalidOperationException">the DTO has a preset identity, which the entity type does not
+        /// allow</exception>
         /// <remarks>
-        /// <para>A DTO without an identity describes a new domain entity: it is restored as
-        /// a new instance, which is always dirty, whatever the DTO flag says.</para>
-        /// <para>A DTO with an identity describes a persisted domain entity: it is restored as
-        /// clean.</para>
+        /// <para>A DTO with an identity (<see cref="IDomainEntityDto{T}.Id"/>) describes a stored domain entity: it
+        /// is restored as existing, dirty as the DTO says (<see cref="IDomainObjectDto.IsDirty"/>).</para>
+        /// <para>A DTO without one describes a new domain entity: it is restored as a new instance, which is always
+        /// dirty, whatever the DTO flag says; with the identity preset for its insert, if any
+        /// (<see cref="IDomainEntityDto{T}.PresetId"/>, <see cref="DomainEntity{T}.SetId"/>).</para>
+        /// <para>A preset identity is refused unless the entity type allows one
+        /// (<see cref="DomainEntity{T}.AllowPresetIdentity"/>).</para>
+        /// <para>Restores what the DTO says, as it is: a DTO a client sent is a claim (its identities, state flag and
+        /// data), so the instance rebuilt from it is untrusted, and a use case merges it into a trusted instance (see
+        /// <see cref="DomainObject{T}"/>). The rules are not checked (<see cref="ITrackState.IsValid"/> is true until
+        /// <see cref="ITrackState.CheckRules"/> runs).</para>
         /// <para>Restores the own state only. Children are restored from their own DTOs,
-        /// and the cascading <see cref="ITrackState.IsDirty"/> follows from them.</para>
+        /// and the cascading <see cref="ITrackState.IsDirty"/> follows from them. The derived class assigns its fields
+        /// directly (never through the property setters, which would mark it dirty), and calls
+        /// <see cref="DomainObject{T}.RegisterCurrentChildValues"/> after assigning its child fields.</para>
         /// </remarks>
         protected DomainEntity(TDto dto, IDomainContext context)
             : base(context)
         {
             if (null == dto) throw new ArgumentNullException(nameof(dto));
+            if (null != dto.Id && null != dto.PresetId) throw new ArgumentException(
+                $"A DTO has either the identity of a stored entity ({dto.Id}) or one preset for an insert " +
+                $"({dto.PresetId}), never both.", nameof(dto));
 
-            // the identity alone decides IsNew; IsNew of the DTO is never trusted
-            if (null == dto.Id) return;
-
-            MarkOld(dto.Id);
-            MarkClean();
+            if (null != dto.Id)
+            {
+                MarkOld(dto.Id);
+                if (dto.IsDirty) MarkDirty(true);
+            }
+            else if (null != dto.PresetId)
+            {
+                SetId(dto.PresetId);
+            }
         }
 
         /// <summary>
-        /// Creates a copy of the domain entity.
+        /// Creates a new domain entity based on another one ("copy as new"; see
+        /// <see cref="DomainEntity{T}(T)"/>).
         /// </summary>
         /// <param name="source">a domain entity to copy</param>
         protected DomainEntity(T source) : base(source) { }

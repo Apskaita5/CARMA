@@ -1,5 +1,6 @@
 using System;
 using A5Soft.CARMA.Domain.Files;
+using A5Soft.CARMA.Domain.Reflection;
 
 namespace A5Soft.CARMA.Domain.Metadata
 {
@@ -27,7 +28,7 @@ namespace A5Soft.CARMA.Domain.Metadata
         public static DataKind InferFrom(Type type)
         {
             if (null == type) throw new ArgumentNullException(nameof(type));
-            var t = Nullable.GetUnderlyingType(type) ?? type;
+            var t = type.UnwrapNullable();
 
             if (t == typeof(string)) return DataKind.Text;
             if (t == typeof(bool)) return DataKind.Boolean;
@@ -38,7 +39,7 @@ namespace A5Soft.CARMA.Domain.Metadata
             if (t == typeof(TimeSpan)) return DataKind.Duration;
             if (typeof(IDomainEntityReference).IsAssignableFrom(t)) return DataKind.Lookup;
             if (typeof(FileContent).IsAssignableFrom(t)) return DataKind.File;
-            if (IsDomainBindingList(t)) return DataKind.ChildList;
+            if (t.IsChildList()) return DataKind.ChildList;
             if (typeof(IDomainObject).IsAssignableFrom(t)) return DataKind.Child;
             return DataKind.Other;
         }
@@ -107,7 +108,7 @@ namespace A5Soft.CARMA.Domain.Metadata
         public static int GetMaxRoundOrder(Type type)
         {
             if (null == type) throw new ArgumentNullException(nameof(type));
-            var t = Nullable.GetUnderlyingType(type) ?? type;
+            var t = type.UnwrapNullable();
             return t == typeof(decimal) ? MaxDecimalRoundOrder : MaxDoubleRoundOrder;
         }
 
@@ -186,15 +187,5 @@ namespace A5Soft.CARMA.Domain.Metadata
 
         internal static bool IsFractional(Type t)
             => t == typeof(decimal) || t == typeof(double) || t == typeof(float);
-
-        internal static bool IsDomainBindingList(Type t)
-        {
-            for (var current = t; null != current && current != typeof(object); current = current.BaseType)
-            {
-                if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(DomainBindingList<>))
-                    return true;
-            }
-            return false;
-        }
     }
 }

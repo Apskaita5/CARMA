@@ -1,7 +1,7 @@
-﻿using A5Soft.CARMA.Domain.Rules;
-using System;
+﻿using System;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 
 namespace A5Soft.CARMA.Domain
 {
@@ -37,7 +37,10 @@ namespace A5Soft.CARMA.Domain
         }
 
 
-        /// <inheritdoc cref="IChildFactory{TChild}.CreateNew(IDomainObject, IValidationEngineProvider)"/>
+        /// <inheritdoc cref="IChildFactory{TChild}.CreateNew(IDomainObject, IDomainContext)"/>
+        /// <exception cref="ArgumentNullException">the constructor takes a context, and none is given</exception>
+        /// <remarks>An exception thrown by the child's constructor is rethrown as it is (not wrapped in a
+        /// <see cref="TargetInvocationException"/>).</remarks>
         public TChild CreateNew(IDomainObject parent, IDomainContext context)
         {
             if (_takesContext && null == context) throw new ArgumentNullException(nameof(context),
@@ -49,7 +52,16 @@ namespace A5Soft.CARMA.Domain
             for (var i = 0; i < parameters.Length; i++) arguments[i] = Type.Missing;
             if (_takesContext) arguments[0] = context;
 
-            return (TChild)_constructor.Invoke(BindingFlags.OptionalParamBinding, null, arguments, null);
+            try
+            {
+                return (TChild)_constructor.Invoke(BindingFlags.OptionalParamBinding, null, arguments, null);
+            }
+            catch (TargetInvocationException ex) when (null != ex.InnerException)
+            {
+                // the constructor's own exception, as if it were called directly
+                ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
         }
 
 
@@ -69,28 +81,31 @@ namespace A5Soft.CARMA.Domain
 
         private static ConstructorInfo GetConstructorInfo(out bool takesContext)
         {
-            var constructors = typeof(TChild).GetConstructors()
+            var all = typeof(TChild).GetConstructors()
+                .Select(c => (Constructor: c, Params: c.GetParameters()));
+
+            var constructors = all
                 .Where(c =>
                 {
-                    var parameters = c.GetParameters();
-                    return parameters.Length > 0 && parameters[0].ParameterType == typeof(IDomainContext)
-                        && parameters.Skip(1).All(p => p.IsOptional);
+                    return c.Params.Length > 0 && c.Params[0].ParameterType == typeof(IDomainContext)
+                        && c.Params.Skip(1).All(p => p.IsOptional);
                 })
                 .ToList();
 
             if (constructors.Count < 1)
             {
                 takesContext = false;
-                return constructors.FirstOrDefault(c => c.GetParameters().All(p => p.IsOptional));
+                return all.FirstOrDefault(c => c.Params.All(p => p.IsOptional))
+                    .Constructor;
             }
 
             takesContext = true;
 
-            if (constructors.Count == 1) return constructors[0];
+            if (constructors.Count == 1) return constructors[0].Constructor;
 
-            var minParams = constructors.Min(c => c.GetParameters().Length);
+            var minParams = constructors.Min(c => c.Params.Length);
 
-            return constructors.First(c => c.GetParameters().Length == minParams);
+            return constructors.First(c => c.Params.Length == minParams).Constructor;
         }
     }
 }

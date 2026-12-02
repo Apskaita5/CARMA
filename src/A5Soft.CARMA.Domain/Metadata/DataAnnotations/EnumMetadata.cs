@@ -1,9 +1,9 @@
+using A5Soft.CARMA.Domain.Conventions;
+using A5Soft.CARMA.Domain.Reflection;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Reflection;
-using A5Soft.CARMA.Domain.Conventions;
 
 namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
 {
@@ -18,7 +18,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         private readonly Dictionary<string, EnumValueMetadata> _byName;
         private readonly EnumValueMetadata[] _flagParts;     // non-zero, most bits first
         private readonly EnumValueMetadata[] _singleBits;    // distinct single bit values in display order
-        private readonly long _definedBits;
+        private readonly EnumInfo _info;
 
 
         internal EnumMetadata(Type enumType)
@@ -31,9 +31,10 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
             if (violations.Count > 0) throw new InvalidOperationException(
                 ConventionViolation.Format($"Enum {enumType.FullName}", violations));
 
+            _info = enumType.GetEnumInfo();
             EnumType = enumType;
-            UnderlyingType = Enum.GetUnderlyingType(enumType);
-            IsFlags = enumType.IsDefined(typeof(FlagsAttribute), false);
+            UnderlyingType = _info.UnderlyingType;
+            IsFlags = _info.IsFlags;
 
             var values = enumType.GetFields(BindingFlags.Public | BindingFlags.Static)
                 .Select(f => new EnumValueMetadata(f, ToRaw(f.GetValue(null))))
@@ -51,7 +52,6 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                 .OrderByDescending(v => BitCount(v.RawValue)).ThenBy(v => v.Order).ToArray();
             _singleBits = ordered.Where(v => v.IsSingleBit)
                 .GroupBy(v => v.RawValue).Select(g => g.First()).ToArray();
-            _definedBits = _singleBits.Aggregate(0L, (bits, v) => bits | v.RawValue);
         }
 
 
@@ -102,14 +102,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         }
 
         /// <inheritdoc cref="IEnumMetadata.GetUndefinedBits" />
-        public long GetUndefinedBits(object value)
-        {
-            if (null == value) return 0;
-            var raw = ToRaw(value);
-
-            if (!IsFlags) return _byValue.ContainsKey(raw) ? 0 : raw;
-            return raw & ~_definedBits;
-        }
+        public long GetUndefinedBits(object value) => _info.GetUndefinedBits(value);
 
         /// <inheritdoc cref="IEnumMetadata.ToggleFlag" />
         public object ToggleFlag(object value, IEnumValueMetadata flag)
@@ -153,15 +146,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         private string ToEnumString(object value)
             => value.GetType() == EnumType ? value.ToString() : Enum.ToObject(EnumType, value).ToString();
 
-        private long ToRaw(object value)
-        {
-            if (value is Enum && value.GetType() != EnumType) throw new ArgumentException(
-                $"Value of type {value.GetType().FullName} is not of enum type {EnumType.FullName}.", nameof(value));
-
-            return UnderlyingType == typeof(ulong)
-                ? unchecked((long)Convert.ToUInt64(value, CultureInfo.InvariantCulture))
-                : Convert.ToInt64(value, CultureInfo.InvariantCulture);
-        }
+        private long ToRaw(object value) => _info.ToRaw(value);
 
         private static int BitCount(long value)    // no BitOperations in netstandard2.1
         {

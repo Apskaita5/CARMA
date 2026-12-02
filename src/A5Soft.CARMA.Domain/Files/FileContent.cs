@@ -6,6 +6,16 @@ namespace A5Soft.CARMA.Domain.Files
     /// <summary>
     /// A container class for file data and metadata.
     /// </summary>
+    /// <remarks>
+    /// <para>A file crosses the data portal upstream only (client to server). A use case whose result is a file (a
+    /// download) returns it as such; a file nested in a result is written as null.</para>
+    /// <para>So a FileContent property of a domain object (or a DTO) is an upload: a repository never loads it, and a
+    /// fetched object holds null. Null means nothing uploaded, never a deletion. Whether a file exists is a property of
+    /// its own (e.g. <c>bool ScanUploaded</c>); deleting a file is a use case of its own; a non-null upload in an update
+    /// is handled as the use case decides (overwrite, refuse, add another).</para>
+    /// <para>The instance is shared, not copied: a DTO made from a domain object holds the same one. Whoever created it
+    /// disposes it (the data portal disposes the files it received after the call).</para>
+    /// </remarks>
     [Serializable]
     public class FileContent : IDisposable
     {

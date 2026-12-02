@@ -1,6 +1,7 @@
 ﻿using A5Soft.CARMA.Domain.Math;
 using A5Soft.CARMA.Domain.Metadata;
 using A5Soft.CARMA.Domain.Orm;
+using A5Soft.CARMA.Domain.Reflection;
 using System;
 using System.Collections;
 using System.Globalization;
@@ -137,7 +138,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
         {
             if (null == propertyType) throw new ArgumentNullException(nameof(propertyType));
 
-            var type = Nullable.GetUnderlyingType(propertyType) ?? propertyType;
+            var type = propertyType.UnwrapNullable();
             var culture = formatProvider ?? CultureInfo.CurrentCulture;
             var decimalLimit = ToDecimal(limit);
 
@@ -247,7 +248,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
         private static bool IsDate(Type type)
             => type == typeof(DateTime) || type == typeof(DateTimeOffset);
 
-        private static Type GetUnderlyingType(Type type) => Nullable.GetUnderlyingType(type) ?? type;
+        private static Type GetUnderlyingType(Type type) => type.UnwrapNullable();
 
         private static string GetDecimalFormat(int digits)
             => digits > 0 ? "#,##0." + new string('#', digits) : "#,##0";

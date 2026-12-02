@@ -1,3 +1,4 @@
+using A5Soft.CARMA.Domain.Reflection;
 using System;
 using System.Linq;
 using System.Reflection;
@@ -25,7 +26,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                 .OfType<DisplayAttribute>().FirstOrDefault();
             Order = _display?.GetOrder() ?? DisplayAttribute.DefaultOrder;
             IsObsolete = field.IsDefined(typeof(ObsoleteAttribute), false);
-            IsSingleBit = rawValue != 0 && (rawValue & (rawValue - 1)) == 0;
+            IsSingleBit = EnumInfo.IsSingleBit(rawValue);
         }
 
 

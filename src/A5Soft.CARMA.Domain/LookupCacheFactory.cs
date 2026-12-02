@@ -1,4 +1,5 @@
-﻿using System;
+﻿using A5Soft.CARMA.Domain.Reflection;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 
@@ -46,8 +47,8 @@ namespace A5Soft.CARMA.Domain
 
             if (_cache.TryGetValue(lookupType, out var cachedResult)) return cachedResult;
 
-            // Find LookupBase<TEntity> in the inheritance chain
-            var entityType = FindLookupEntityType(lookupType);
+            // the cache is built on LookupBase<TEntity> (as the lookup services are)
+            var entityType = lookupType.FindGenericBase(typeof(LookupBase<>))?.GetGenericArguments()[0];
             if (null == entityType) throw new InvalidOperationException(
                 $"Type {lookupType.Name} does not derive from LookupBase<T>");
 
@@ -58,25 +59,6 @@ namespace A5Soft.CARMA.Domain
             _cache.TryAdd(lookupType, cacheType);
 
             return cacheType;
-        }
-
-        /// <summary>
-        /// Finds the LookupBase referenced entity type in the inheritance chain.
-        /// </summary>
-        private static Type FindLookupEntityType(Type type)
-        {
-            while (type != null && type != typeof(object))
-            {
-                if (type.IsGenericType &&
-                    type.GetGenericTypeDefinition() == typeof(LookupBase<>))
-                {
-                    return type.GetGenericArguments()[0];
-                }
-
-                type = type.BaseType;
-            }
-
-            return null;
         }
     }
 }

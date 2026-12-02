@@ -6,6 +6,7 @@ using A5Soft.CARMA.Application.IoC;
 using A5Soft.CARMA.Application.IoC.Plugins;
 using A5Soft.CARMA.Application.Navigation.Actions;
 using A5Soft.CARMA.Domain.Conventions;
+using A5Soft.CARMA.Domain.Reflection;
 
 namespace A5Soft.CARMA.Application.Conventions.Rules
 {
@@ -58,11 +59,6 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
                 .Where(v => v.Subject?.Assembly == assembly));
         }
 
-        private static bool IsRowDescription(Type type)
-        {
-            for (var current = type.BaseType; null != current && current != typeof(object); current = current.BaseType)
-                if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(RowDescription<>)) return true;
-            return false;
-        }
+        private static bool IsRowDescription(Type type) => type.BaseType.DerivesFromGeneric(typeof(RowDescription<>));
     }
 }

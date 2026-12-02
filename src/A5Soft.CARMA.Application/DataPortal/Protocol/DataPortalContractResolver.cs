@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using A5Soft.CARMA.Domain;
+using A5Soft.CARMA.Domain.Reflection;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 
@@ -128,7 +129,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
         /// </summary>
         internal static bool IsSafeKeyType(Type keyType)
         {
-            keyType = Nullable.GetUnderlyingType(keyType) ?? keyType;
+            keyType = keyType.UnwrapNullable();
             return keyType.IsPrimitive || keyType.IsEnum || SafeKeyTypes.Contains(keyType);
         }
     }

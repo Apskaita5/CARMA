@@ -10,7 +10,8 @@ namespace A5Soft.CARMA.Domain.Reflection
     {
         private delegate object CreateDelegate(Type type, object arg1, object arg2, object arg3);
 
-        private static ConcurrentDictionary<Tuple<Type, Type, Type, Type>, CreateDelegate> cachedFuncs = new ConcurrentDictionary<Tuple<Type, Type, Type, Type>, CreateDelegate>();
+        private static ConcurrentDictionary<Tuple<Type, Type, Type, Type>, CreateDelegate> cachedFuncs
+            = new ConcurrentDictionary<Tuple<Type, Type, Type, Type>, CreateDelegate>();
 
 
         public static T CreateInstance<T>()
@@ -67,6 +68,7 @@ namespace A5Soft.CARMA.Domain.Reflection
                 return CacheFunc(key)(type, arg0, arg1, arg2);
         }
 
+
         private static CreateDelegate CacheFunc(Tuple<Type, Type, Type, Type> key)
         {
             var types = new Type[] { key.Item1, key.Item2, key.Item3, key.Item4 };
@@ -91,8 +93,6 @@ namespace A5Soft.CARMA.Domain.Reflection
             cachedFuncs.TryAdd(key, func);
             return func;
         }
-
-
 
         private static class InstanceFactoryGeneric<TArg1, TArg2, TArg3>
         {
@@ -138,10 +138,5 @@ namespace A5Soft.CARMA.Domain.Reflection
         {
         }
     }
-
-    
-
-    
-
 }
 

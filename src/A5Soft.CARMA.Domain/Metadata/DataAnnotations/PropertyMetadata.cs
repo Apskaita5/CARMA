@@ -42,7 +42,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                 ResourceResolver.EnsureConfigured(_displayAssembly);
             }
 
-            var valueType = Nullable.GetUnderlyingType(PropertyType) ?? PropertyType;
+            var valueType = PropertyType.UnwrapNullable();
 
             var dataKind = propInfo.GetCustomAttributeWithInheritance<DataKindAttribute>();
             DataKind = dataKind?.Kind ?? DataKindExtensions.InferFrom(PropertyType);
@@ -62,7 +62,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
             var visibleWhen = propInfo.GetCustomAttributeWithInheritance<VisibleWhenAttribute>();
             if (null != visibleWhen)
             {
-                var condition = FindInstanceProperty(entityType, visibleWhen.ConditionProperty);
+                var condition = entityType.FindProperty(visibleWhen.ConditionProperty);
                 if (null == condition || condition.PropertyType != typeof(bool)) throw new InvalidOperationException(
                     $"Visibility condition {visibleWhen.ConditionProperty} of {entityType.FullName}.{Name} " +
                     "is not a bool property of the entity.");
@@ -165,7 +165,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                 case DataKind.Year:
                     return 4;
                 case DataKind.Integer:
-                    return GetIntegerWidth(Nullable.GetUnderlyingType(PropertyType) ?? PropertyType);
+                    return GetIntegerWidth(PropertyType.UnwrapNullable());
                 case DataKind.Decimal:
                 case DataKind.Amount:
                 case DataKind.Quantity:
@@ -213,25 +213,6 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         #endregion
 
         #region Helper Methods
-
-        internal static PropertyInfo FindInstanceProperty(Type type, string name)
-        {
-            for (var current = type; null != current; current = current.BaseType)
-            {
-                var found = current.GetProperties(BindingFlags.Instance | BindingFlags.Public
-                    | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
-                    .FirstOrDefault(p => p.Name == name && p.GetIndexParameters().Length < 1);
-                if (null != found) return found;
-            }
-
-            if (type.IsInterface)
-            {
-                return type.GetInterfaces().Select(i => i.GetProperty(name))
-                    .FirstOrDefault(p => null != p && p.GetIndexParameters().Length < 1);
-            }
-
-            return null;
-        }
 
         private static Func<object, object> CreateGetter(PropertyInfo propertyInfo)
         {

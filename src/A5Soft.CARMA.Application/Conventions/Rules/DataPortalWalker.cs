@@ -1,13 +1,13 @@
+using A5Soft.CARMA.Application.DataPortal.Protocol;
+using A5Soft.CARMA.Domain;
+using A5Soft.CARMA.Domain.Files;
+using A5Soft.CARMA.Domain.Reflection;
+using Newtonsoft.Json.Serialization;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using A5Soft.CARMA.Application.DataPortal.Protocol;
-using A5Soft.CARMA.Application.IoC;
-using A5Soft.CARMA.Domain;
-using A5Soft.CARMA.Domain.Files;
-using Newtonsoft.Json.Serialization;
 
 namespace A5Soft.CARMA.Application.Conventions.Rules
 {
@@ -23,6 +23,7 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
         private readonly Action<MemberInfo, string, string> _fail;
         private readonly HashSet<(Type, MemberInfo)> _visited = new HashSet<(Type, MemberInfo)>();
         private readonly HashSet<(MemberInfo, string)> _reported = new HashSet<(MemberInfo, string)>();
+        private readonly bool _domainObjectsAsDto;
 
 
         /// <summary>Creates a walker over one subject (a use case or a lookup).</summary>
@@ -30,10 +31,14 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
         /// <param name="fail">reports a violation of the subject: the member at fault (the innermost property or field
         /// on the path, or else the method taking or returning the value; null for none), a path in its graph, and what
         /// is wrong</param>
-        public DataPortalWalker(DataPortalContractResolver resolver, Action<MemberInfo, string, string> fail)
+        /// <param name="domainObjectsAsDto">whether a domain object is allowed as a top-level value, sent as its DTO (a
+        /// use case's); false where none is allowed at any depth (a repository's, which takes and returns DTOs)</param>
+        public DataPortalWalker(DataPortalContractResolver resolver, Action<MemberInfo, string, string> fail,
+            bool domainObjectsAsDto = true)
         {
             _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
             _fail = fail ?? throw new ArgumentNullException(nameof(fail));
+            _domainObjectsAsDto = domainObjectsAsDto;
         }
 
 
@@ -50,7 +55,7 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
         {
             void Fail(string message) => Report(member, path, message);
 
-            type = Nullable.GetUnderlyingType(type) ?? type;
+            type = type.UnwrapNullable();
 
             if (typeof(FileContent).IsAssignableFrom(type) || type == typeof(Type)) return;
 
@@ -75,8 +80,13 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
             }
 
             // a rich domain object: state tracking and binding; lookups (which are IDomainObject too) are values
-            if (null != dtoType || typeof(ITrackState).IsAssignableFrom(type) || typeof(BindableBase).IsAssignableFrom(type))
+            if (null != dtoType || type.IsDomainObjectLike())
             {
+                if (!_domainObjectsAsDto)
+                {
+                    Fail($"domain object {type} is not allowed here: only its DTO is");
+                    return;
+                }
                 if (!topLevel)
                 {
                     Fail($"domain object {type} is nested in a value; only a top-level parameter or " +
@@ -181,7 +191,7 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
 
             var constructor = DataPortalContractResolver.GetSerializationConstructor(type);
 
-            var isLookup = null != AssemblyScan.GetLookupEntityType(type);
+            var isLookup = type.IsLookup();
             if (null == constructor && (isLookup || typeof(QueryResultBase).IsAssignableFrom(type)))
             {
                 Fail($"{(isLookup ? "lookup" : "query result")} {type} has no constructor marked with " +

@@ -1,3 +1,4 @@
+using A5Soft.CARMA.Domain.Reflection;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -208,9 +209,8 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
             var method = methods[0];
             var returnType = method.ReturnType;
 
-            if (returnType != typeof(Task) && !(returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(Task<>)))
-                throw new NotSupportedException(
-                    $"Use case {interfaceType} cannot be invoked remotely: its remote method must return Task or Task<TResult>.");
+            if (!returnType.IsTask()) throw new NotSupportedException(
+                $"Use case {interfaceType} cannot be invoked remotely: its remote method must return Task or Task<TResult>.");
 
             return method;
         }

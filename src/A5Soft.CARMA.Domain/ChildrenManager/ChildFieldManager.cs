@@ -10,9 +10,7 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
     internal sealed class ChildFieldManager<TClass>
         where TClass : DomainObject<TClass>
     {
-        [NonSerialized]
         private readonly ChildFieldInfo<TClass> _info;
-        [NonSerialized]
         private readonly ChildEventContainer _eventContainer = new ChildEventContainer();
 
 
@@ -114,6 +112,17 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
         }
 
         /// <summary>
+        /// Gets the child the field holds.
+        /// </summary>
+        /// <param name="parent">the domain object holding the field</param>
+        public object GetValue(TClass parent)
+        {
+            if (null == parent) throw new ArgumentNullException(nameof(parent));
+
+            return _info.Getter(parent);
+        }
+
+        /// <summary>
         /// Retrieves the stateful child of the provided parent object if existent and if the object is stateful.
         /// </summary>
         /// <param name="parent">The parent object from which the stateful child should be retrieved.</param>
@@ -137,17 +146,12 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
         /// Container for event delegates.
         private class ChildEventContainer
         {
-            [NonSerialized]
             private PropertyChangedEventHandler _propertyChangedDelegate;
-            [NonSerialized]
             private ListChangedEventHandler _listChangedDelegate;
-            [NonSerialized]
             private NotifyCollectionChangedEventHandler _collectionChangedDelegate;
-            [NonSerialized]
             private EventHandler<ChildChangedEventArgs> _childChangedDelegate;
             // the child the handlers are attached to: unhooked from that very instance, even if the field has been
             // assigned another one since
-            [NonSerialized]
             private object _hookedChild;
 
 

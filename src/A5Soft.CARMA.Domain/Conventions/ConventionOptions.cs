@@ -43,6 +43,13 @@ namespace A5Soft.CARMA.Domain.Conventions
         public List<IConventionRule> Rules { get; } = new List<IConventionRule>();
 
         /// <summary>
+        /// Gets the sample factories of the types the rules working on instances cannot create themselves
+        /// (<see cref="CarmaRules.DtoRoundTrip"/>), e.g. <c>options.Samples.For&lt;Money&gt;(() =&gt; new Money(12.34m,
+        /// "EUR"))</c>.
+        /// </summary>
+        public ConventionSamples Samples { get; } = new ConventionSamples();
+
+        /// <summary>
         /// Gets the names of the rules not run at all (<see cref="IConventionRule.Name"/>, e.g.
         /// <see cref="CarmaRules.MetadataTextFormat"/>), compared ignoring case: for a rule an app does not follow. An
         /// exception of a type or a member is suppressed where it is instead (<see cref="SuppressConventionAttribute"/>,

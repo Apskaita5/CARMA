@@ -46,7 +46,7 @@ namespace A5Soft.CARMA.Application.UseCases.Entities
         private async Task<TEntity> CreateCoreAsync(TEntity entity)
         {
             var result = await RunAsync(dp => dp.FetchAsync<TEntity, TEntity>(GetType(), entity),
-                () => DoCreateAsync(entity), entity, nameof(CreateAsync))
+                () => CreateLocallyAsync(entity), entity, nameof(CreateAsync))
                 .ConfigureAwait(false);
 
             InvalidateClientCache();
@@ -65,6 +65,19 @@ namespace A5Soft.CARMA.Application.UseCases.Entities
         /// it as new and returns it as persisted.
         /// </summary>
         /// <param name="untrusted">the entity as received</param>
+        /// <remarks>The entity received is untrusted: the implementation creates a trusted new instance, merges the
+        /// untrusted data into it (taking its preset identity, if any, only for a type meant to have one), checks its
+        /// rules, and persists that instance, never the untrusted one. The base has checked that it is new.</remarks>
         protected abstract Task<TEntity> DoCreateAsync(TEntity untrusted);
+
+
+        private Task<TEntity> CreateLocallyAsync(TEntity untrusted)
+        {
+            // only a new entity is created: one with an identity of a stored entity would be an update in disguise
+            if (!untrusted.IsNew) throw new ArgumentException(
+                $"An existing entity ({untrusted.Id}) cannot be created: only a new one is.", nameof(untrusted));
+
+            return DoCreateAsync(untrusted);
+        }
     }
 }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
+using A5Soft.CARMA.Domain.Reflection;
 
 namespace A5Soft.CARMA.Application.Conventions.Rules
 {
@@ -85,9 +86,7 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
         /// <summary>
         /// Whether a type has an identity (implements <see cref="IDomainEntity{T}"/>), i.e. is not a singleton.
         /// </summary>
-        private static bool IsEntity(Type type)
-            => type.GetInterfaces().Concat(type.IsInterface ? new[] { type } : Array.Empty<Type>())
-                .Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDomainEntity<>));
+        private static bool IsEntity(Type type) => null != type.FindGenericInterface(typeof(IDomainEntity<>));
 
 
         /// <summary>A resource key declared on a type or member, with the members it requires.</summary>

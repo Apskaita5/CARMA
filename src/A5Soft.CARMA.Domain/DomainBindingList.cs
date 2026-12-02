@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using A5Soft.CARMA.Domain.Internal;
 using A5Soft.CARMA.Domain.Metadata;
 using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
@@ -16,7 +18,7 @@ namespace A5Soft.CARMA.Domain
     /// This is the base class from which most business collections or lists will be derived.
     /// </summary>
     /// <typeparam name="TChild">Type of item contained in list.</typeparam>
-    [Serializable]
+    /// <remarks>A list is never serialized: its children cross a boundary as their DTOs.</remarks>
     public class DomainBindingList<TChild> : BindingList<TChild>, 
         INotifyChildChanged, ITrackState, IChildInternal, IBindableChildInt, IBindable, INotifyCollectionChanged
         where TChild : class, ITrackState
@@ -33,7 +35,6 @@ namespace A5Soft.CARMA.Domain
         public DomainBindingList(IDomainContext context)
         {
             _context = context ?? throw new ArgumentNullException(nameof(context));
-            _validationEngineProvider = context.ValidationProvider;
             this.AllowNew = true;
             _bindingMode = context.BindingMode;
 
@@ -55,7 +56,6 @@ namespace A5Soft.CARMA.Domain
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
 
             _context = context ?? throw new ArgumentNullException(nameof(context));
-            _validationEngineProvider = context.ValidationProvider;
             this.AllowNew = true;
             _bindingMode = context.BindingMode;
             SetParent(parent, propertyName);
@@ -80,7 +80,6 @@ namespace A5Soft.CARMA.Domain
 
             this.AllowNew = true;
             _context = listToCopy._context;
-            _validationEngineProvider = listToCopy._validationEngineProvider;
             SetParent(newParent, listToCopy._parentPropertyName);
 
             AddRange(listToCopy.Select(c => copyChildMethod(c)), false);
@@ -112,29 +111,14 @@ namespace A5Soft.CARMA.Domain
 
         #region ITrackState
 
-        [NonSerialized]
-        private IValidationEngineProvider _validationEngineProvider;
-        [NonSerialized]
-        private IDomainContext _context;
-
-
-        protected IValidationEngineProvider ValidationEngineProvider => _validationEngineProvider;
+        private readonly IDomainContext _context;
 
         /// <summary>
-        /// Gets the app execution context the list creates its children in (<see cref="ChildFactory"/>).
+        /// Gets the domain context the list was created in, which its children are created in too.
         /// </summary>
+        /// <remarks>A list that creates its children itself (overrides <see cref="CreateNewChild"/>) creates them in
+        /// this context, never in one of its own, so that their metadata and validation are the parent's.</remarks>
         protected IDomainContext Context => _context;
-
-        /// <inheritdoc cref="ITrackState.SetValidationEngine" />
-        public void SetValidationEngine(IValidationEngineProvider validationEngineProvider)
-        {
-            _validationEngineProvider = validationEngineProvider
-                ?? throw new ArgumentNullException(nameof(validationEngineProvider));
-            foreach (var statefulChild in this)
-            {
-                statefulChild?.SetValidationEngine(validationEngineProvider);
-            }
-        }
 
         /// <summary>
         /// Gets a value indicating whether this list or any child item has been changed.
@@ -365,21 +349,58 @@ namespace A5Soft.CARMA.Domain
 
         #region Delete and Undelete child
 
-        private List<TChild> _deletedList;
+        private readonly List<TChild> _deletedList = new List<TChild>();
+        private ReadOnlyCollection<TChild> _deletedView;
 
         /// <summary>
-        /// A collection containing all child objects marked for deletion.
+        /// Gets the child objects removed from the list that are stored: for the repository to delete.
         /// </summary>
-        [System.Diagnostics.CodeAnalysis.SuppressMessage(
-            "Microsoft.Design", "CA1002:DoNotExposeGenericLists")]
+        /// <remarks>
+        /// <para>Read-only: a child gets here by its removal from the list, or, in a constructor restoring the list from
+        /// its DTOs, by <see cref="RestoreDeleted"/>. A child put back into the list leaves it.</para>
+        /// <para>Deletions come from the trusted side only: a merge of untrusted data removes the children not given
+        /// (<see cref="Merge{TIChild}"/>), and the deleted children of an untrusted instance are never copied. A
+        /// repository deletes a child row by its identity <b>and</b> its parent's, never by the identity alone.</para>
+        /// </remarks>
         [EditorBrowsable(EditorBrowsableState.Advanced)]
-        public List<TChild> DeletedList
+        public IReadOnlyList<TChild> DeletedList
+            => _deletedView ?? (_deletedView = _deletedList.AsReadOnly());
+
+        /// <summary>
+        /// Restores the deleted children of a list rebuilt from its DTOs (in the parent's DTO constructor), for the
+        /// repository to delete them: each is marked deleted and kept in <see cref="DeletedList"/>.
+        /// </summary>
+        /// <param name="children">the deleted children, rebuilt from their DTOs</param>
+        /// <exception cref="ArgumentNullException">the children are null</exception>
+        /// <exception cref="ArgumentException">the children include a null</exception>
+        /// <exception cref="InvalidOperationException">the children include a new child (nothing stored to delete), a
+        /// child of a list or a parent, or a child given twice or deleted already</exception>
+        /// <remarks>All the children are checked before any is restored. Deleted children are restored from trusted
+        /// data only (see <see cref="DeletedList"/>).</remarks>
+        [EditorBrowsable(EditorBrowsableState.Advanced)]
+        public void RestoreDeleted(IEnumerable<TChild> children)
         {
-            get
+            if (null == children) throw new ArgumentNullException(nameof(children));
+
+            var items = children.ToList();
+            var given = new List<TChild>();
+            foreach (var child in items)
             {
-                if (_deletedList == null)
-                    _deletedList = new List<TChild>();
-                return _deletedList;
+                if (null == child) throw new ArgumentException("The deleted children include a null.",
+                    nameof(children));
+                if (child is IPersisted persisted && persisted.IsNew) throw new InvalidOperationException(
+                    $"Child {child} is new: a deleted child is a stored one, for the repository to delete.");
+                if (child is IChild withParent && null != withParent.Parent) throw new InvalidOperationException(
+                    $"Child {child} belongs to a list or a parent: a deleted child belongs to none.");
+                if (_deletedList.Any(d => ReferenceEquals(d, child)) || given.Any(g => ReferenceEquals(g, child)))
+                    throw new InvalidOperationException($"Child {child} is deleted already, or given twice.");
+                given.Add(child);
+            }
+
+            foreach (var child in items)
+            {
+                if (child is IChildInternal childInternal) childInternal.SetRemoved(true);
+                _deletedList.Add(child);
             }
         }
 
@@ -388,7 +409,7 @@ namespace A5Soft.CARMA.Domain
             // the child is deleted; only a persisted one is kept for the repository to delete (a new one has nothing
             // stored, and keeping it would leave the list dirty for good)
             if (child is IChildInternal childInternal) childInternal.SetRemoved(true);
-            if (!(child is IPersisted persisted) || !persisted.IsNew) DeletedList.Add(child);
+            if (!(child is IPersisted persisted) || !persisted.IsNew) _deletedList.Add(child);
         }
 
         /// <summary>
@@ -404,7 +425,7 @@ namespace A5Soft.CARMA.Domain
                     ? $"Child {child} is in the list already."
                     : $"Child {child} belongs to another parent: remove it there first, or add a copy.");
 
-            _deletedList?.Remove(child);
+            _deletedList.Remove(child);
             if (child.IsDeleted && child is IChildInternal childInternal) childInternal.SetRemoved(false);
         }
 
@@ -438,6 +459,7 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Override this method to create a new child instance that is added to the collection. 
         /// </summary>
+        /// <remarks>An override creates the child in the list's <see cref="Context"/>.</remarks>
         protected virtual TChild CreateNewChild()
         {
             if (null != ChildFactory) return ChildFactory.CreateNew(_parent, _context);
@@ -445,38 +467,10 @@ namespace A5Soft.CARMA.Domain
                 $"AddNewCore is not supported by {this.GetType().FullName} (CreateNewChild not implemented, ChildFactory not set)");
         }
 
-        [NonSerialized()]
-        private EventHandler<RemovingItemEventArgs> _nonSerializableHandlers;
-        private EventHandler<RemovingItemEventArgs> _serializableHandlers;
-
         /// <summary>
-        /// Implements a serialization-safe RemovingItem event.
+        /// Raised when an item is being removed from the list.
         /// </summary>
-        public event EventHandler<RemovingItemEventArgs> RemovingItem
-        {
-            add
-            {
-                if (value.Method.IsPublic &&
-                   (value.Method.DeclaringType.IsSerializable ||
-                    value.Method.IsStatic))
-                    _serializableHandlers = (EventHandler<RemovingItemEventArgs>)
-                      System.Delegate.Combine(_serializableHandlers, value);
-                else
-                    _nonSerializableHandlers = (EventHandler<RemovingItemEventArgs>)
-                      System.Delegate.Combine(_nonSerializableHandlers, value);
-            }
-            remove
-            {
-                if (value.Method.IsPublic &&
-                   (value.Method.DeclaringType.IsSerializable ||
-                    value.Method.IsStatic))
-                    _serializableHandlers = (EventHandler<RemovingItemEventArgs>)
-                      System.Delegate.Remove(_serializableHandlers, value);
-                else
-                    _nonSerializableHandlers = (EventHandler<RemovingItemEventArgs>)
-                      System.Delegate.Remove(_nonSerializableHandlers, value);
-            }
-        }
+        public event EventHandler<RemovingItemEventArgs> RemovingItem;
 
         /// <summary>
         /// Raise the RemovingItem event.
@@ -486,39 +480,12 @@ namespace A5Soft.CARMA.Domain
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         protected void OnRemovingItem(TChild removedItem)
         {
-            _nonSerializableHandlers?.Invoke(this, new RemovingItemEventArgs(removedItem));
-            _serializableHandlers?.Invoke(this, new RemovingItemEventArgs(removedItem));
+            RemovingItem?.Invoke(this, new RemovingItemEventArgs(removedItem));
         }
 
-        [NonSerialized()]
-        private NotifyCollectionChangedEventHandler _nonSerializableCollectionHandlers;
-        private NotifyCollectionChangedEventHandler _serializableCollectionHandlers;
-
-        public event NotifyCollectionChangedEventHandler CollectionChanged
-        {
-            add
-            {
-                if (value.Method.IsPublic &&
-                    (value.Method.DeclaringType.IsSerializable ||
-                        value.Method.IsStatic))
-                    _serializableCollectionHandlers = (NotifyCollectionChangedEventHandler)
-                        System.Delegate.Combine(_serializableCollectionHandlers, value);
-                else
-                    _nonSerializableCollectionHandlers = (NotifyCollectionChangedEventHandler)
-                        System.Delegate.Combine(_nonSerializableCollectionHandlers, value);
-            }
-            remove
-            {
-                if (value.Method.IsPublic &&
-                    (value.Method.DeclaringType.IsSerializable ||
-                        value.Method.IsStatic))
-                    _serializableCollectionHandlers = (NotifyCollectionChangedEventHandler)
-                        System.Delegate.Remove(_serializableCollectionHandlers, value);
-                else
-                    _nonSerializableCollectionHandlers = (NotifyCollectionChangedEventHandler)
-                        System.Delegate.Remove(_nonSerializableCollectionHandlers, value);
-            }
-        }
+        /// <inheritdoc cref="INotifyCollectionChanged.CollectionChanged" />
+        /// <remarks>Raised in WPF binding mode only (<see cref="BindingMode"/>).</remarks>
+        public event NotifyCollectionChangedEventHandler CollectionChanged;
 
         /// <summary>
         /// Raise the CollectionChanged event.
@@ -528,8 +495,7 @@ namespace A5Soft.CARMA.Domain
         protected void OnCollectionChanged(NotifyCollectionChangedEventArgs args)
         {
             if (_bindingMode == BindingMode.WinForms) return;
-            _nonSerializableCollectionHandlers?.Invoke(this, args);
-            _serializableCollectionHandlers?.Invoke(this, args);
+            CollectionChanged?.Invoke(this, args);
         }
 
 
@@ -736,7 +702,22 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         /// <typeparam name="TIChild">type of child item domain interface</typeparam>
         /// <param name="childrenByInterface">children data from an untrusted source</param>
-        /// <param name="mergeChild">method to merge untrusted data into a child item</param>
+        /// <param name="mergeChild">method to merge untrusted data into a child item; for a new child with a preset
+        /// identity, it presets the identity too (the child's own <see cref="DomainEntity{T}.SetId"/>)</param>
+        /// <exception cref="ArgumentException">the children to merge include a null</exception>
+        /// <exception cref="InvalidOperationException">the children to merge include an existing child without an identity,
+        /// an identity more than once, or a new child preset with the identity of an existing one; or a new child,
+        /// which the list cannot create (no <see cref="ChildFactory"/>)</exception>
+        /// <remarks>
+        /// <para>The data is checked before anything changes. A new child may have an identity preset for its insert, which
+        /// must be no existing child's (and which the child type must allow,
+        /// <see cref="DomainEntity{T}.AllowPresetIdentity"/>). No identity is given twice.</para>
+        /// <para>An existing child that is not one of this list's is ignored: it may have been deleted meanwhile.</para>
+        /// <para>Merges into a trusted list: its deletions (<see cref="DeletedList"/>) are the children it had that are
+        /// not given, never those of the untrusted data.</para>
+        /// <para>A child of this list not given is removed (if <see cref="BindingList{T}.AllowRemove"/>); a new
+        /// child is added (if <see cref="BindingList{T}.AllowNew"/>). A new child of this list is never matched.</para>
+        /// </remarks>
         public virtual void Merge<TIChild>(IList<TIChild> childrenByInterface, Action<TChild, TIChild> mergeChild)
             where TIChild : IDomainEntity<TChild>
         {
@@ -750,23 +731,42 @@ namespace A5Soft.CARMA.Domain
                 .ToDictionary(c => c.Id, c => (TChild)c);
             var given = new HashSet<DomainEntityIdentity<TChild>>();
 
+            // the untrusted data is checked before anything changes
             foreach (var iChild in childrenByInterface)
             {
                 if (null == iChild) throw new ArgumentException("The children to merge include a null.",
                     nameof(childrenByInterface));
-                if (iChild.IsNew || null == iChild.Id) continue;
 
-                if (!own.ContainsKey(iChild.Id)) throw new InvalidOperationException(
-                    $"The children to merge include {iChild.Id}, which is not a child of this list.");
+                if (iChild.IsNew)
+                {
+                    // a new child, maybe with an identity preset for its insert: no existing child's, nor given twice
+                    if (null == iChild.Id) continue;
+                    if (own.ContainsKey(iChild.Id)) throw new InvalidOperationException(
+                        $"The children to merge include a new child preset with identity {iChild.Id}, which is an " +
+                        "existing child's.");
+                }
+                else
+                {
+                    if (null == iChild.Id) throw new InvalidOperationException(
+                        "The children to merge include an existing child without an identity.");
+                }
+
                 if (!given.Add(iChild.Id)) throw new InvalidOperationException(
                     $"The children to merge include {iChild.Id} more than once.");
             }
 
+            // a new child is created by the list: checked before anything changes, so that a merge does not stop halfway
+            if (this.AllowNew && null == ChildFactory && !CreatesOwnChildren()
+                && childrenByInterface.Any(c => c.IsNew)) throw new InvalidOperationException(
+                $"The children to merge include a new child, which {GetType().FullName} cannot create: no " +
+                $"{nameof(ChildFactory)} is set (and {nameof(CreateNewChild)} is not overridden).");
+
+            // existing children: merged, or removed if not given (a new child of this list is never matched)
             for (int i = this.Count-1; i > -1; i--)
             {
                 var currentAtIndex = ((IDomainEntity<TChild>)this[i]);
                 var source = currentAtIndex.IsNew || null == currentAtIndex.Id ?
-                    default : childrenByInterface.FirstOrDefault(c => c.Id == currentAtIndex.Id);
+                    default : childrenByInterface.FirstOrDefault(c => !c.IsNew && c.Id == currentAtIndex.Id);
 
                 if (null != source) mergeChild(this[i], source);
                 else if (this.AllowRemove) RemoveAt(i);
@@ -783,6 +783,15 @@ namespace A5Soft.CARMA.Domain
             }
         }
 
+        // whether a derived list creates its children itself (CreateNewChild or AddNewCore overridden)
+        private bool CreatesOwnChildren()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            return GetType().GetMethod(nameof(CreateNewChild), flags, null, Type.EmptyTypes, null)?.DeclaringType
+                    != typeof(DomainBindingList<TChild>)
+                || GetType().GetMethod(nameof(AddNewCore), flags, null, Type.EmptyTypes, null)?.DeclaringType
+                    != typeof(DomainBindingList<TChild>);
+        }
 
         /// <summary>
         /// Method invoked when events are hooked for a child
@@ -822,40 +831,8 @@ namespace A5Soft.CARMA.Domain
 
         #endregion
 
-        #region Serialization Notification
-
-        [NonSerialized]
-        private bool _deserialized = false;
-
-        /// <summary>
-        /// This method is called on a newly deserialized object after deserialization is complete.
-        /// </summary>
-        [EditorBrowsable(EditorBrowsableState.Advanced)]
-        protected virtual void OnDeserialized()
-        { }
-
-        [System.Runtime.Serialization.OnDeserialized]
-        private void OnDeserializedHandler(System.Runtime.Serialization.StreamingContext context)
-        {
-            if (typeof(IChildInternal).IsAssignableFrom(typeof(TChild)))
-            {
-                foreach (var child in this)
-                    ((IChildInternal)child)?.SetParent(this, null);
-            }
-
-            foreach (var item in this)
-                OnAddEventHooks(item);
-
-            _deserialized = true;
-
-            OnDeserialized();
-        }
-
-        #endregion
-
         #region Cascade child events
 
-        [NonSerialized]
         private EventHandler<ChildChangedEventArgs> _childChangedHandlers;
 
         /// <summary>
@@ -897,24 +874,14 @@ namespace A5Soft.CARMA.Domain
 
 
         /// <summary>
-        /// Handles any PropertyChanged event from a child object and echoes it up as a ChildChanged event.
+        /// Handles any PropertyChanged event from a child object and echoes it up as a ChildChanged event (the list's
+        /// own ItemChanged is raised by <see cref="BindingList{T}"/>, which hooks its items itself).
         /// </summary>
         /// <param name="sender">Object that raised the event.</param>
         /// <param name="e">Property changed args.</param>
         [EditorBrowsable(EditorBrowsableState.Never)]
         protected virtual void Child_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
-            if (_deserialized && RaiseListChangedEvents && null != e)
-            {
-                for (int index = 0; index < Count; index++)
-                {
-                    if (ReferenceEquals(this[index], sender))
-                    {
-                        OnListChanged(new ListChangedEventArgs(ListChangedType.ItemChanged, index));
-                        break;
-                    }
-                }
-            }
             RaiseChildChanged(sender, e, null);
         }
 
@@ -930,7 +897,6 @@ namespace A5Soft.CARMA.Domain
 
         #region Parent/Child link
 
-        [NonSerialized]
         private IDomainObject _parent;
         private string _parentPropertyName;
         private bool _isChild;
@@ -987,7 +953,7 @@ namespace A5Soft.CARMA.Domain
         {
             if (null != _parent && !_parentPropertyName.IsNullOrWhiteSpace())
             {
-                var parentMetata = _validationEngineProvider
+                var parentMetata = _context.ValidationProvider
                     .GetValidationEngine(_parent.GetType()).EntityMetadata;
                 var propMetadata = parentMetata.GetPropertyMetadata(_parentPropertyName);
 
@@ -1001,10 +967,9 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <summary>
-        /// NoP implementaion.
+        /// A list has no deleted state of its own (<see cref="ITrackState.IsDeleted"/> is always false): nothing to mark.
         /// </summary>
-        void IChildInternal.SetRemoved(bool removed)
-        {}
+        void IChildInternal.SetRemoved(bool removed) {}
 
         #endregion
 

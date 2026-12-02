@@ -136,6 +136,23 @@ namespace A5Soft.CARMA.Domain.Conventions
         }
 
         /// <summary>
+        /// Reports a violation of a rule with a severity of its own, e.g. a rule whose findings are errors but for a
+        /// suspicion, which is a warning.
+        /// </summary>
+        /// <param name="rule">the rule breached</param>
+        /// <param name="subject">the offending type</param>
+        /// <param name="member">the offending member; null for the type itself</param>
+        /// <param name="path">where in the type; empty for the type itself</param>
+        /// <param name="message">what is wrong</param>
+        /// <param name="severity">how serious this violation is</param>
+        public void Report(IConventionRule rule, Type subject, MemberInfo member, string path, string message,
+            ConventionSeverity severity)
+        {
+            if (null == rule) throw new ArgumentNullException(nameof(rule));
+            Add(new ConventionViolation(subject, member, path, message, rule.Name, severity));
+        }
+
+        /// <summary>
         /// Reports violations found by other means (e.g. a catalog's checks) as violations of a rule.
         /// </summary>
         /// <param name="rule">the rule breached</param>

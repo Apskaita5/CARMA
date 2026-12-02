@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using A5Soft.CARMA.Domain.Conventions.Rules;
 using A5Soft.CARMA.Domain.Metadata;
 using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
 using A5Soft.CARMA.Domain.Reflection;
@@ -50,9 +51,15 @@ namespace A5Soft.CARMA.Domain.Conventions
         #region Rules
 
         /// <summary>
-        /// Gets the domain layer's built-in rules (<see cref="CarmaRules.DomainMetadata"/>).
+        /// Gets the domain layer's built-in rules: <see cref="CarmaRules.DomainMetadata"/>,
+        /// <see cref="CarmaRules.NoStaticDomainState"/>, <see cref="CarmaRules.ChildFields"/>,
+        /// <see cref="CarmaRules.DomainObjectShape"/> and <see cref="CarmaRules.TrackedSetters"/>.
         /// </summary>
-        public static IReadOnlyList<IConventionRule> Rules { get; } = new IConventionRule[] { new DomainMetadataRule() };
+        public static IReadOnlyList<IConventionRule> Rules { get; } = new IConventionRule[]
+        {
+            new DomainMetadataRule(), new NoStaticDomainStateRule(), new ChildFieldsRule(), new DomainObjectShapeRule(),
+            new TrackedSettersRule()
+        };
 
         /// <summary>
         /// Checks a domain-only assembly against the domain rules (<see cref="Rules"/>), the options' own rules and those
@@ -245,6 +252,13 @@ namespace A5Soft.CARMA.Domain.Conventions
                 .Any(f => f.IsDefined(typeof(DisplayAttribute), false)))
                 CheckResources(enumType, null, string.Empty, enumType.Assembly, violations);
 
+            // every bit of a [Flags] enum is a value of its own, so that each can be shown and set, and the values the
+            // metadata shows are the values the setters accept
+            var info = enumType.GetEnumInfo();
+            if (info.IsFlags && 0 != info.UndeclaredBits) violations.Add(new ConventionViolation(enumType, string.Empty,
+                $"is [Flags], but bits 0x{info.UndeclaredBits:X} are only in combined values: declare each bit as a value " +
+                "of its own"));
+
             return violations;
         }
 
@@ -271,7 +285,7 @@ namespace A5Soft.CARMA.Domain.Conventions
             var visibleWhen = property.GetCustomAttributeWithInheritance<VisibleWhenAttribute>();
             if (null != visibleWhen)
             {
-                var condition = PropertyMetadata.FindInstanceProperty(type, visibleWhen.ConditionProperty);
+                var condition = type.FindProperty(visibleWhen.ConditionProperty);
                 if (null == condition) violations.Add(new ConventionViolation(type, property, path,
                     $"[VisibleWhen] names {visibleWhen.ConditionProperty}, which is not an instance property of the entity"));
                 else if (condition.PropertyType != typeof(bool)) violations.Add(new ConventionViolation(type, property, path,
@@ -366,7 +380,7 @@ namespace A5Soft.CARMA.Domain.Conventions
             var lookupDisplay = type.GetCustomAttribute<LookupDisplayAttribute>(true);
             if (null == lookupDisplay) return;
 
-            if (!EntityMetadata.IsLookup(type))
+            if (!type.IsLookup())
             {
                 violations.Add(new ConventionViolation(type, string.Empty,
                     "declares [LookupDisplay], but is not a lookup (ILookup<T>)"));
@@ -406,7 +420,7 @@ namespace A5Soft.CARMA.Domain.Conventions
 
         private static bool IsListItemCandidate(Type type)
             => typeof(QueryResultItemBase).IsAssignableFrom(type)
-                || (typeof(IDomainObject).IsAssignableFrom(type) && !EntityMetadata.IsLookup(type));
+                || (typeof(IDomainObject).IsAssignableFrom(type) && !type.IsLookup());
 
         /// <summary>
         /// Gets whether a class or interface is subject to <see cref="ValidateType"/>: a domain object, a query result,

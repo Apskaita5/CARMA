@@ -1,4 +1,5 @@
 ﻿using A5Soft.CARMA.Domain.Metadata;
+using A5Soft.CARMA.Domain.Reflection;
 using A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods;
 using System;
 using System.Collections.Concurrent;
@@ -41,7 +42,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
                     if (!_rules.TryGetValue(ruleMetadata.RuleType, out var rule)
                         || !(rule is IAllowedValuesRule allowedValuesRule)) continue;
 
-                    var valueType = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+                    var valueType = property.PropertyType.UnwrapNullable();
                     if (!allowedValuesRule.CandidateType.IsAssignableFrom(valueType))
                         throw new InvalidOperationException($"Allowed values rule {rule.GetType().FullName} on " +
                             $"{EntityMetadata.EntityType.FullName}.{property.Name} judges candidates of type " +

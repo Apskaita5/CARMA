@@ -16,6 +16,7 @@ using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Events;
 using A5Soft.CARMA.Domain.IoC;
 using A5Soft.CARMA.Domain.Conventions;
+using A5Soft.CARMA.Domain.Reflection;
 
 namespace A5Soft.CARMA.Application.IoC
 {
@@ -86,7 +87,7 @@ namespace A5Soft.CARMA.Application.IoC
 
                 ProcessDefaultServiceImplementation(type, implementations, remoteServices, trustedWireTypes, healthChecks);
                 ProcessLookup(type, trustedWireTypes);
-                if (IsDomainObject(type)) AddName(trustedWireTypes, type);
+                if (type.IsDomainObject()) AddName(trustedWireTypes, type);
                 ProcessConfiguration(type, configurations);
 
                 if (typeof(Permission).IsAssignableFrom(type)) permissionTypes.Add(type);
@@ -370,47 +371,15 @@ namespace A5Soft.CARMA.Application.IoC
         #region Helper Methods
 
         /// <summary>
-        /// Gets the entity type T of a class deriving from <see cref="LookupBase{T}"/>; null for any other type.
-        /// </summary>
-        internal static Type GetLookupEntityType(Type type)
-        {
-            for (var current = type; null != current && current != typeof(object); current = current.BaseType)
-            {
-                if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(LookupBase<>))
-                    return current.GetGenericArguments()[0];
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Gets a value indicating whether a type derives from <see cref="DomainObject{T}"/> (entities included).
-        /// </summary>
-        private static bool IsDomainObject(Type type)
-        {
-            for (var current = type?.BaseType; null != current && current != typeof(object); current = current.BaseType)
-            {
-                if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(DomainObject<>)) return true;
-            }
-
-            return false;
-        }
-
-        /// <summary>
         /// Gets whether a type derives from one of the generic bases that describe an entity to the user.
         /// </summary>
         private static bool DescribesEntity(Type type)
-        {
-            for (var current = type.BaseType; null != current && current != typeof(object); current = current.BaseType)
-            {
-                if (!current.IsGenericType) continue;
-                var definition = current.GetGenericTypeDefinition();
-                if (definition == typeof(EntityQueryResultBase<>) || definition == typeof(EntityQueryResultItemBase<>)
-                    || definition == typeof(DomainEntity<>) || definition == typeof(LookupBase<>)) return true;
-            }
+            => DescribingBases.Any(b => type.BaseType.DerivesFromGeneric(b));
 
-            return false;
-        }
+        private static readonly Type[] DescribingBases =
+        {
+            typeof(EntityQueryResultBase<>), typeof(EntityQueryResultItemBase<>), typeof(DomainEntity<>), typeof(LookupBase<>)
+        };
 
         private void ProcessDefaultServiceImplementation(Type type,
             List<ApplicationServiceInfo> serviceImplementations, Dictionary<string, Type> remoteServices,
@@ -439,7 +408,7 @@ namespace A5Soft.CARMA.Application.IoC
 
         private static void ProcessLookup(Type type, Dictionary<string, Type> trustedWireTypes)
         {
-            var entityType = GetLookupEntityType(type);
+            var entityType = type.GetLookupEntityType();
             if (null == entityType) return;
 
             AddName(trustedWireTypes, type);

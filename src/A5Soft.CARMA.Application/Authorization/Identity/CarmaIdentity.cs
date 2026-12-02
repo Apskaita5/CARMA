@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using A5Soft.CARMA.Application.DataPortal.EndPoints;
 using A5Soft.CARMA.Application.DataPortal.Protocol;
+using A5Soft.CARMA.Domain.Reflection;
 using Newtonsoft.Json;
 
 namespace A5Soft.CARMA.Application.Authorization.Identity
@@ -338,14 +339,8 @@ namespace A5Soft.CARMA.Application.Authorization.Identity
             if (null == DataPortalContractResolver.GetSerializationConstructor(type))
                 result.Add($"{type.FullName} has no constructor marked with SerializationConstructorAttribute.");
 
-            for (var current = type; current != typeof(CarmaIdentity); current = current.BaseType)
-            {
-                foreach (var field in current.GetFields(BindingFlags.Instance | BindingFlags.Public
-                    | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).Where(f => !f.IsInitOnly))
-                {
-                    result.Add($"{current.FullName}.{field.Name} is not read-only: an identity must be immutable.");
-                }
-            }
+            foreach (var field in type.GetFieldsInHierarchy(t => t == typeof(CarmaIdentity)).Where(f => !f.IsInitOnly))
+                result.Add($"{field.DeclaringType?.FullName}.{field.Name} is not read-only: an identity must be immutable.");
 
             return result;
         }

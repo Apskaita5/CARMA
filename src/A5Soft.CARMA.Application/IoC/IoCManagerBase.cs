@@ -20,6 +20,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using A5Soft.CARMA.Domain.Reflection;
 
 namespace A5Soft.CARMA.Application.IoC
 {
@@ -706,8 +707,7 @@ namespace A5Soft.CARMA.Application.IoC
                     foreach (var parameter in constructor.GetParameters())
                     {
                         var type = parameter.ParameterType;
-                        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-                            type = type.GetGenericArguments()[0];
+                        if (type.IsGenericTypeOf(typeof(IEnumerable<>))) type = type.GetGenericArguments()[0];
 
                         if (tenantScoped.Contains(type)) violations.Add(new ConventionViolation(service.ImplementationType,
                             $"constructor parameter {parameter.Name}",

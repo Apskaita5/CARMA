@@ -7,8 +7,19 @@ namespace A5Soft.CARMA.Domain
     /// Represents domain entity instance's unique identity value within the domain entity graph.
     /// </summary>
     /// <typeparam name="T">a type of the domain entity that is identified</typeparam>
-    /// <remarks>The class is fully compartable with a HashSet and a Dictionary out of the box.</remarks>
-    [Serializable]
+    /// <remarks>
+    /// <para>The class is fully compatible with a HashSet and a Dictionary out of the box.</para>
+    /// <para>A key is trimmed and lower-cased (invariant culture): keys are case-insensitive, so a key whose case
+    /// matters (e.g. base64) cannot be used as it is. Identities of different entity types never compare equal; the
+    /// conversion to a string is explicit for that reason (an implicit one would let <c>invoiceId == customerId</c>
+    /// compile as a comparison of strings).</para>
+    /// <para>An identity crosses a boundary as its <see cref="Key"/> (serialized by the property, rebuilt by the
+    /// constructor, which normalizes it): the class is not [Serializable], as a serializer of fields would carry the
+    /// hash code computed in another process and skip the normalization.</para>
+    /// <para>An identity is a reference, never a proof of access: an identity received from a client names a record the
+    /// user may not be allowed to read or change, which a use case authorizes before acting on it. Compare identities,
+    /// never their strings.</para>
+    /// </remarks>
     public sealed class DomainEntityIdentity<T> : IEquatable<DomainEntityIdentity<T>>, IDomainEntityReference
     {
         private readonly int _hashCode;
@@ -62,9 +73,10 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <summary>
-        /// Defines an implicit conversion of a DomainEntityIdentity to a string by returning its key.
+        /// Defines an explicit conversion of a DomainEntityIdentity to a string by returning its key. Explicit, so that
+        /// identities of different entity types never compare as strings by accident.
         /// </summary>
-        public static implicit operator string(DomainEntityIdentity<T> value) => value?.Key;
+        public static explicit operator string(DomainEntityIdentity<T> value) => value?.Key;
 
         /// <summary>
         /// Defines an implicit operator for the DomainEntityIdentity. Transforms a string value into a DomainEntityIdentity of a given type.

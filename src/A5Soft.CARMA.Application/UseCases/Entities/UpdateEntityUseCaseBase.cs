@@ -61,6 +61,8 @@ namespace A5Soft.CARMA.Application.UseCases.Entities
         /// Fetches the persisted entity; throws the app's NotFoundException if there is none.
         /// </summary>
         /// <param name="id">the id of the entity</param>
+        /// <remarks>The identity is the client's: the fetch applies the same row-level authorization (tenant, owner) as
+        /// the entity's fetch use case, so that a client cannot update a record it may not read.</remarks>
         protected abstract Task<TEntity> FetchPersistedAsync(DomainEntityIdentity<TEntity> id);
 
         /// <summary>
@@ -80,8 +82,9 @@ namespace A5Soft.CARMA.Application.UseCases.Entities
 
         private async Task<TEntity> UpdateLocallyAsync(TEntity untrusted)
         {
-            if (null == untrusted.Id) throw new ArgumentException(
-                "An entity without an id cannot be updated.", nameof(untrusted));
+            // a new entity may carry a (preset) identity: only a stored one is updated
+            if (untrusted.IsNew || null == untrusted.Id) throw new ArgumentException(
+                "A new entity cannot be updated: only a stored one (with an identity) is.", nameof(untrusted));
 
             var persisted = await FetchPersistedAsync(untrusted.Id).ConfigureAwait(false);
             Merge(persisted, untrusted);

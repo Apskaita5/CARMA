@@ -41,41 +41,40 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
 
 
         /// <summary>
-        /// Unregisters the child value for a given field name.
+        /// Unhooks the child held by the field marked [ChildField] for a property.
         /// </summary>
-        /// <param name="fieldName">The field name to unregister.</param>
-        /// <exception cref="ArgumentNullException">Thrown when fieldName is null or white space.</exception>
-        /// <exception cref="InvalidOperationException">Thrown when no such child field exists for the given fieldName.</exception>
-        public void UnregisterChildValueFor(string fieldName)
+        /// <param name="propertyName">the property's name</param>
+        /// <exception cref="InvalidOperationException">no field is marked [ChildField] for the property</exception>
+        public void UnregisterChildValueFor(string propertyName)
         {
-            if (string.IsNullOrWhiteSpace(fieldName))
-                throw new ArgumentNullException(nameof(fieldName));
-
-            var field = ChildFields
-                .FirstOrDefault(f => f.FieldName.Equals(fieldName));
-            if (null == field) throw new InvalidOperationException(
-                $"No such child field {fieldName} for type {typeof(TClass).FullName}.");
-
-            field.RemoveEventsFor(_parent);
+            GetField(propertyName).RemoveEventsFor(_parent);
         }
 
         /// <summary>
-        /// This method is used to register a child value for a particular field in the parent class.
+        /// Hooks the child held by the field marked [ChildField] for a property: sets its parent and binding options
+        /// and attaches the event handlers.
         /// </summary>
-        /// <param name="fieldName">The name of the field for which the child value needs to be registered.</param>
-        /// <exception cref="ArgumentNullException">If the provided fieldName is null or whitespace.</exception>
-        /// <exception cref="InvalidOperationException">If no such field exists in the parent class.</exception>
-        public void RegisterChildValueFor(string fieldName)
+        /// <param name="propertyName">the property's name</param>
+        /// <exception cref="InvalidOperationException">no field is marked [ChildField] for the property</exception>
+        public void RegisterChildValueFor(string propertyName)
         {
-            if (string.IsNullOrWhiteSpace(fieldName))
-                throw new ArgumentNullException(nameof(fieldName));
+            GetField(propertyName).AddEventsFor(_parent);
+        }
 
-            var field = ChildFields
-                .FirstOrDefault(f => f.FieldName.Equals(fieldName));
-            if (null == field) throw new InvalidOperationException(
-                $"No such child field {fieldName} for type {typeof(TClass).FullName}.");
-
-            field.AddEventsFor(_parent);
+        /// <summary>
+        /// Checks that a value passed by ref as a property's child field is the one the field marked [ChildField] for
+        /// the property holds (the same instance, or both null): a setter is passed the property's own field.
+        /// </summary>
+        /// <param name="propertyName">the property's name</param>
+        /// <param name="currentValue">the current value of the field passed</param>
+        /// <exception cref="InvalidOperationException">no field is marked [ChildField] for the property, or it holds
+        /// another value</exception>
+        public void EnsureFieldFor(string propertyName, object currentValue)
+        {
+            var field = GetField(propertyName);
+            if (!ReferenceEquals(field.GetValue(_parent), currentValue)) throw new InvalidOperationException(
+                $"The field passed for property {propertyName} of {typeof(TClass).FullName} is not its child field " +
+                $"{field.FieldName} (marked [ChildField(\"{propertyName}\")]).");
         }
 
         /// <summary>
@@ -97,21 +96,6 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
             foreach (var item in ChildFields)
             {
                 item.AddEventsFor(_parent);
-            }
-        }
-
-        /// <summary>
-        /// Sets the validation engine provider for the current object and its child fields.
-        /// Throws an exception if the provided validation engine is null.
-        /// </summary>
-        /// <param name="validationEngineProvider">The IValidationEngineProvider instance that is to be set as the validation engine.</param>
-        public void SetValidationEngine(IValidationEngineProvider validationEngineProvider)
-        {
-            if (null == validationEngineProvider) throw new ArgumentNullException(nameof(validationEngineProvider));
-
-            foreach (var item in ChildFields)
-            {
-                item.GetChildAsStateful(_parent)?.SetValidationEngine(validationEngineProvider);
             }
         }
 
@@ -208,6 +192,20 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
                 if (null != stateful && !stateful.IsValid)
                     treeNode.AddBrokenRulesForChild(stateful.GetBrokenRulesTree(false));
             }
+        }
+
+
+        private ChildFieldManager<TClass> GetField(string propertyName)
+        {
+            if (string.IsNullOrWhiteSpace(propertyName))
+                throw new ArgumentNullException(nameof(propertyName));
+
+            var field = ChildFields.FirstOrDefault(f => f.PropertyName.Equals(propertyName, StringComparison.Ordinal));
+            if (null == field) throw new InvalidOperationException(
+                $"Type {typeof(TClass).FullName} has no child field for property {propertyName} " +
+                "(a field marked [ChildField] with the property's name).");
+
+            return field;
         }
     }
 }

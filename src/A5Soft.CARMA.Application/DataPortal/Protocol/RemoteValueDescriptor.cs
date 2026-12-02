@@ -1,5 +1,6 @@
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Files;
+using A5Soft.CARMA.Domain.Reflection;
 using Newtonsoft.Json;
 using System;
 using System.IO;
@@ -148,13 +149,7 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
 
         internal static Type FindDtoType(Type declaredType)
         {
-            var interfaces = declaredType.IsInterface
-                ? new[] { declaredType }.Concat(declaredType.GetInterfaces())
-                : declaredType.GetInterfaces();
-
-            var dtoTypes = interfaces
-                .Where(i => i.IsGenericType
-                    && i.GetGenericTypeDefinition() == typeof(IDtoSerializable<>))
+            var dtoTypes = declaredType.FindGenericInterfaces(typeof(IDtoSerializable<>))
                 .Select(i => i.GetGenericArguments()[0])
                 .Distinct()
                 .ToList();
