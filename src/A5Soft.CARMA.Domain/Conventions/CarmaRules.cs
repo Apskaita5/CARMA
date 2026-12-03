@@ -237,11 +237,19 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// return it, and is of a trackable type (ITrackState, INotifyPropertyChanged, IBindingList or
         /// INotifyCollectionChanged); a property has one child field; and every instance field of a domain object that
         /// holds a stateful child (ITrackState: a domain object, a DomainBindingList) is marked [ChildField], or its
-        /// changes, validity and dirtiness do not cascade to the parent.</para>
-        /// <para><b>Runs:</b> unit tests and startup; an error. A duplicate child field also throws when the type is
-        /// first created.</para>
+        /// changes, validity and dirtiness do not cascade to the parent. In unit tests also: a child list created
+        /// with its parent, <c>new DomainBindingList&lt;T&gt;(this, "Name", context)</c>, and stored in a child field
+        /// right away, is given the field's property name (a name given by a literal or nameof; a computed name,
+        /// or a list stored through a local or a method, is not checked); a new stateful object (a domain object, a
+        /// list) stored in a field right away is stored in a child field declared by the child's type; and a constructor
+        /// that assigns a child field directly calls RegisterCurrentChildValues after the last such assignment.</para>
+        /// <para><b>Runs:</b> unit tests and startup (the list names, new children and registration in unit tests only:
+        /// they read IL); an error. A
+        /// duplicate child field also throws when the type is first created; a list name the parent has no property of
+        /// throws when the list is created.</para>
         /// <para><b>Fix:</b> mark the field <c>[ChildField(nameof(Property))]</c>, or correct the property's name or
-        /// type.</para>
+        /// type; create the list with <c>nameof(Property)</c> of its field's property; declare a child field by the
+        /// child's type; call RegisterCurrentChildValues at the end of the constructor.</para>
         /// <para><b>Excuse:</b> on the field or the type.</para>
         /// </summary>
         public const string ChildFields = "Carma.ChildFields";

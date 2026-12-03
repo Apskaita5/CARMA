@@ -1,4 +1,8 @@
-﻿using System;
+﻿using A5Soft.CARMA.Domain.Internal;
+using A5Soft.CARMA.Domain.Metadata;
+using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
+using A5Soft.CARMA.Domain.Rules;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
@@ -6,11 +10,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
-using A5Soft.CARMA.Domain.Internal;
-using A5Soft.CARMA.Domain.Metadata;
-using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
-using A5Soft.CARMA.Domain.Rules;
-using A5Soft.CARMA.Domain.Rules.DataAnnotations;
 
 namespace A5Soft.CARMA.Domain
 {
@@ -18,7 +17,13 @@ namespace A5Soft.CARMA.Domain
     /// This is the base class from which most business collections or lists will be derived.
     /// </summary>
     /// <typeparam name="TChild">Type of item contained in list.</typeparam>
-    /// <remarks>A list is never serialized: its children cross a boundary as their DTOs.</remarks>
+    /// <remarks>
+    /// <para>A list is never serialized: its children cross a boundary as their DTOs.</para>
+    /// <para>A list holds one child per identity, live or deleted: a child whose identity another child of the list
+    /// holds, or a deleted one, is refused, a new child preset with a deleted child's identity included (a key is
+    /// never deleted and inserted in one save: a deleted child is added back instead). An identity preset (SetId)
+    /// on a child after it was added is not checked.</para>
+    /// </remarks>
     public class DomainBindingList<TChild> : BindingList<TChild>, 
         INotifyChildChanged, ITrackState, IChildInternal, IBindableChildInt, IBindable, INotifyCollectionChanged
         where TChild : class, ITrackState
@@ -48,6 +53,7 @@ namespace A5Soft.CARMA.Domain
         /// <param name="propertyName">a name of the parent entity property for the list</param>
         /// <param name="context">an app execution context, for the children the list creates
         /// (<see cref="ChildFactory"/>)</param>
+        /// <exception cref="ArgumentException">the parent has no property of the name</exception>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public DomainBindingList(IDomainObject parent, string propertyName, IDomainContext context)
@@ -56,6 +62,9 @@ namespace A5Soft.CARMA.Domain
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
 
             _context = context ?? throw new ArgumentNullException(nameof(context));
+
+            EnsureParentProperty(parent, propertyName, nameof(propertyName));
+
             this.AllowNew = true;
             _bindingMode = context.BindingMode;
             SetParent(parent, propertyName);
@@ -70,6 +79,8 @@ namespace A5Soft.CARMA.Domain
         /// <param name="newParent">a (new) parent for the new list</param>
         /// <param name="copyChildMethod">a method to copy children: returns a new instance
         /// (a child belongs to one list only)</param>
+        /// <exception cref="ArgumentException">the new parent has no property of the list's name, or the list copied
+        /// has no parent (a root list is not copied as a child: create the list with its parent)</exception>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public DomainBindingList(DomainBindingList<TChild> listToCopy, IDomainObject newParent,
@@ -80,16 +91,25 @@ namespace A5Soft.CARMA.Domain
 
             this.AllowNew = true;
             _context = listToCopy._context;
+            if (null != newParent)
+            {
+                if (listToCopy._parentPropertyName.IsNullOrWhiteSpace()) throw new ArgumentException(
+                    "The list copied has no parent property: a root list is not copied as a child; create the list " +
+                    "with its parent (and the property's name) and add the copies.", nameof(newParent));
+                EnsureParentProperty(newParent, listToCopy._parentPropertyName, nameof(newParent));
+            }
             SetParent(newParent, listToCopy._parentPropertyName);
+
+            // the binding settings first: the children copied get them as they are added
+            this._bindingMode = listToCopy._bindingMode;
+            this._notifyPropertyChangedEnabled = listToCopy._notifyPropertyChangedEnabled;
+            this._notifyPropertyChangingEnabled = listToCopy._notifyPropertyChangingEnabled;
 
             AddRange(listToCopy.Select(c => copyChildMethod(c)), false);
 
             this.AllowEdit = listToCopy.AllowEdit;
             this.AllowNew = listToCopy.AllowNew;
             this.AllowRemove = listToCopy.AllowRemove;
-            this._bindingMode = listToCopy._bindingMode;
-            this._notifyPropertyChangedEnabled = listToCopy._notifyPropertyChangedEnabled;
-            this._notifyPropertyChangingEnabled = listToCopy._notifyPropertyChangingEnabled;
             this.ChildFactory = listToCopy.ChildFactory;
 
             Initialize();
@@ -247,9 +267,11 @@ namespace A5Soft.CARMA.Domain
         {
             var result = new BrokenRulesTreeNode(GetParentPropertyDisplayName(), new BrokenRule[]{});
 
+            // the children that hold a broken rule of any severity
             foreach (var statefulChild in this)
             {
-                result.AddBrokenRulesForChild(statefulChild.GetBrokenRulesTree(useInstanceDescription));
+                var childTree = statefulChild.GetBrokenRulesTree(useInstanceDescription);
+                if (!childTree.IsEmpty) result.AddBrokenRulesForChild(childTree);
             }
 
             return result;
@@ -374,7 +396,8 @@ namespace A5Soft.CARMA.Domain
         /// <exception cref="ArgumentNullException">the children are null</exception>
         /// <exception cref="ArgumentException">the children include a null</exception>
         /// <exception cref="InvalidOperationException">the children include a new child (nothing stored to delete), a
-        /// child of a list or a parent, or a child given twice or deleted already</exception>
+        /// child of a list or a parent, a child given twice or deleted already, or an identity held by a child of
+        /// the list or given or deleted already</exception>
         /// <remarks>All the children are checked before any is restored. Deleted children are restored from trusted
         /// data only (see <see cref="DeletedList"/>).</remarks>
         [EditorBrowsable(EditorBrowsableState.Advanced)]
@@ -394,6 +417,13 @@ namespace A5Soft.CARMA.Domain
                     $"Child {child} belongs to a list or a parent: a deleted child belongs to none.");
                 if (_deletedList.Any(d => ReferenceEquals(d, child)) || given.Any(g => ReferenceEquals(g, child)))
                     throw new InvalidOperationException($"Child {child} is deleted already, or given twice.");
+                // one child per stored identity: a row is either kept or deleted, and deleted once
+                var id = IdOf(child);
+                if (null != id && (this.Any(c => IdOf(c) == id) || _deletedList.Any(d => IdOf(d) == id)
+                    || given.Any(g => IdOf(g) == id))) throw new InvalidOperationException(
+                    $"The deleted children include identity {id}, which a child of the list holds, or which is " +
+                    "deleted (or given) already.");
+
                 given.Add(child);
             }
 
@@ -413,8 +443,8 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <summary>
-        /// Checks a child about to be added: not null, not in a list or a parent already; one removed before is put
-        /// back (no longer deleted).
+        /// Checks a child about to be added: not null, not in a list or a parent already, no identity held by another
+        /// child, live or deleted; one removed before is put back (no longer deleted).
         /// </summary>
         private void PrepareToAdd(TChild child)
         {
@@ -425,9 +455,29 @@ namespace A5Soft.CARMA.Domain
                     ? $"Child {child} is in the list already."
                     : $"Child {child} belongs to another parent: remove it there first, or add a copy.");
 
-            _deletedList.Remove(child);
+            // one child per identity, live or deleted (checked before anything changes): two live children with one
+            // identity would update (or insert) one row twice, a live and a deleted one would delete it and keep it
+            var id = IdOf(child);
+            if (null != id)
+            {
+                if (this.Any(c => !ReferenceEquals(c, child) && IdOf(c) == id)) throw new InvalidOperationException(
+                    $"Child {child} has identity {id}, which another child of the list holds.");
+                if (_deletedList.Any(d => !ReferenceEquals(d, child) && IdOf(d) == id))
+                    throw new InvalidOperationException($"Child {child} has identity {id}, which a child deleted from " +
+                        "the list holds: add that one back instead.");
+            }
+
+            // a deleted child is put back into the list that deleted it only: another list's deletion (a stored child)
+            // would be deleted by one parent and kept by the other
+            var deletedHere = _deletedList.Remove(child);
+            if (child.IsDeleted && !deletedHere && !(child is IPersisted persisted && persisted.IsNew))
+                throw new InvalidOperationException($"Child {child} is deleted from another list: add a copy (as new) " +
+                    "instead of moving it.");
             if (child.IsDeleted && child is IChildInternal childInternal) childInternal.SetRemoved(false);
         }
+
+        // the identity of an entity child; null for a new one without a preset identity, or a child of no identity
+        private static DomainEntityIdentity<TChild> IdOf(TChild child) => (child as IDomainEntity<TChild>)?.Id;
 
         /// <summary>
         /// Returns true if the internal deleted list contains the specified child object.
@@ -468,8 +518,10 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <summary>
-        /// Raised when an item is being removed from the list.
+        /// Raised when an item has been removed from the list (or the list is cleared, for each item, before).
         /// </summary>
+        /// <remarks>Not raised for an item replaced through the indexer: the replacement is one change, raised as
+        /// such (ListChanged, and CollectionChanged Replace).</remarks>
         public event EventHandler<RemovingItemEventArgs> RemovingItem;
 
         /// <summary>
@@ -614,6 +666,9 @@ namespace A5Soft.CARMA.Domain
         /// <param name="range">List of items to add.</param>
         /// <param name="raiseResetEvent">whether to raise ListChangedType.Reset event for
         /// the entire range instead of ListChangedType.ItemAdded events for each item added.</param>
+        /// <remarks>The items are added one by one: an item refused stops the range, and those added before it stay.
+        /// With <paramref name="raiseResetEvent"/>, the reset is raised if any item was added, also when one is
+        /// refused (the exception is thrown after it).</remarks>
         public void AddRange(IEnumerable<TChild> range, bool raiseResetEvent = false)
         {
             if (null == range) throw new ArgumentNullException(nameof(range));
@@ -623,17 +678,27 @@ namespace A5Soft.CARMA.Domain
 
             if (raiseResetEvent)
             {
-                using (SuppressListChangedEvents)
+                var added = 0;
+                try
                 {
-                    foreach (var element in items)
-                        this.Add(element);  // Add invokes InsertItem
+                    using (SuppressListChangedEvents)
+                    {
+                        foreach (var element in items)
+                        {
+                            this.Add(element);  // Add invokes InsertItem
+                            added++;
+                        }
+                    }
                 }
-
-                // a reset: the binding and collection views of several items added at once
-                if (RaiseListChangedEvents)
+                finally
                 {
-                    OnListChanged(new ListChangedEventArgs(ListChangedType.Reset, -1));
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                    // a reset: the binding and collection views of several items added at once (also of those added
+                    // before an item refused, which bound views would otherwise never learn of)
+                    if (added > 0 && RaiseListChangedEvents)
+                    {
+                        OnListChanged(new ListChangedEventArgs(ListChangedType.Reset, -1));
+                        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                    }
                 }
             }
             else
@@ -675,6 +740,10 @@ namespace A5Soft.CARMA.Domain
         {
             if (ReferenceEquals(this[index], item)) return;
 
+            // replacing an item removes the one replaced
+            if (!this.AllowRemove) throw new InvalidOperationException(
+                "AllowRemove property is set to false, cannot replace items.");
+
             PrepareToAdd(item);
 
             var child = this[index];
@@ -706,8 +775,8 @@ namespace A5Soft.CARMA.Domain
         /// identity, it presets the identity too (the child's own <see cref="DomainEntity{T}.SetId"/>)</param>
         /// <exception cref="ArgumentException">the children to merge include a null</exception>
         /// <exception cref="InvalidOperationException">the children to merge include an existing child without an identity,
-        /// an identity more than once, or a new child preset with the identity of an existing one; or a new child,
-        /// which the list cannot create (no <see cref="ChildFactory"/>)</exception>
+        /// an identity more than once, or a new child preset with the identity of an existing or a deleted one; or a new
+        /// child, which the list cannot create (no <see cref="ChildFactory"/>)</exception>
         /// <remarks>
         /// <para>The data is checked before anything changes. A new child may have an identity preset for its insert, which
         /// must be no existing child's (and which the child type must allow,
@@ -741,9 +810,11 @@ namespace A5Soft.CARMA.Domain
                 {
                     // a new child, maybe with an identity preset for its insert: no existing child's, nor given twice
                     if (null == iChild.Id) continue;
-                    if (own.ContainsKey(iChild.Id)) throw new InvalidOperationException(
-                        $"The children to merge include a new child preset with identity {iChild.Id}, which is an " +
-                        "existing child's.");
+                    // one identity per list: neither an existing child's (kept or removed by this merge) nor a
+                    // deleted one's
+                    if (own.ContainsKey(iChild.Id) || _deletedList.Any(d => IdOf(d) == iChild.Id))
+                        throw new InvalidOperationException($"The children to merge include a new child preset with " +
+                            $"identity {iChild.Id}, which is an existing or a deleted child's.");
                 }
                 else
                 {
@@ -751,7 +822,7 @@ namespace A5Soft.CARMA.Domain
                         "The children to merge include an existing child without an identity.");
                 }
 
-                if (!given.Add(iChild.Id)) throw new InvalidOperationException(
+                if (null != iChild.Id && !given.Add(iChild.Id)) throw new InvalidOperationException(
                     $"The children to merge include {iChild.Id} more than once.");
             }
 
@@ -779,6 +850,8 @@ namespace A5Soft.CARMA.Domain
                 {
                     var newItem = this.AddNew();
                     mergeChild(newItem, iChild);
+                    // committed: a pending new item would be removed by a CancelNew (e.g. a bound grid's)
+                    this.EndNew(this.IndexOf(newItem));
                 }
             }
         }
@@ -899,7 +972,6 @@ namespace A5Soft.CARMA.Domain
 
         private IDomainObject _parent;
         private string _parentPropertyName;
-        private bool _isChild;
 
 
         /// <inheritdoc cref="IChild.Parent" />
@@ -910,10 +982,11 @@ namespace A5Soft.CARMA.Domain
             => _parent;
 
         /// <inheritdoc cref="ITrackState.IsChild" />
+        /// <remarks>A list with a parent (<see cref="Parent"/>).</remarks>
         [Browsable(false)]
         [IgnorePropertyMetadata]
         public bool IsChild
-            => _isChild;
+            => null != _parent;
 
 
         /// <summary>
@@ -925,7 +998,6 @@ namespace A5Soft.CARMA.Domain
         {
             _parent = parent;
             _parentPropertyName = parentPropertyName ?? string.Empty;
-            if (null != parent) MarkAsChild();
         }
 
         void IChildInternal.SetParent(IDomainObject parent, string parentPropertyName)
@@ -941,12 +1013,12 @@ namespace A5Soft.CARMA.Domain
             NotifyPropertyChangedEnabled = true;
         }
 
-        /// <summary>
-        /// Marks the object as being a child object.
-        /// </summary>
-        protected void MarkAsChild()
+        private void EnsureParentProperty(IDomainObject parent, string propertyName, string parameterName)
         {
-            _isChild = true;
+            if (!_context.ValidationProvider.GetValidationEngine(parent.GetType()).EntityMetadata
+                .HasProperty(propertyName)) throw new ArgumentException(
+                $"Type {parent.GetType().FullName} has no property {propertyName} for the list: the name is of the " +
+                "property exposing the list, e.g. nameof(Lines).", parameterName);
         }
 
         private string GetParentPropertyDisplayName()
@@ -957,10 +1029,8 @@ namespace A5Soft.CARMA.Domain
                     .GetValidationEngine(_parent.GetType()).EntityMetadata;
                 var propMetadata = parentMetata.GetPropertyMetadata(_parentPropertyName);
 
-                if (null == propMetadata) throw new InvalidOperationException(
-                    $"Property {_parentPropertyName} is not defined for type {_parent.GetType().FullName}.");
-
-                return propMetadata.GetDisplayName();
+                // a property without metadata ([IgnorePropertyMetadata]) is shown by its name
+                return null == propMetadata ? _parentPropertyName.SplitCamelCase() : propMetadata.GetDisplayName();
             }
 
             return string.Empty;

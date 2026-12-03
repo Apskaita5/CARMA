@@ -74,8 +74,8 @@ namespace A5Soft.CARMA.Application
         /// <typeparam name="TLookup">the type of the lookup</typeparam>
         /// <typeparam name="TEntity">the type of the entity the lookup refers to</typeparam>
         /// <param name="cancellationToken">a token to cancel the fetch</param>
-        /// <returns>the lookup list, read only: it may be cached and shared</returns>
-        protected async Task<IReadOnlyList<TLookup>> FetchLookupAsync<TLookup, TEntity>(
+        /// <returns>the lookups, read only: they may be cached and shared</returns>
+        protected async Task<LookupCache<TEntity, TLookup>> FetchLookupAsync<TLookup, TEntity>(
             CancellationToken cancellationToken = default)
             where TLookup : LookupBase<TEntity>
             where TEntity : class, IDomainEntity<TEntity>
@@ -83,10 +83,8 @@ namespace A5Soft.CARMA.Application
             var lookups = Context.Lookups ?? throw new InvalidOperationException(
                 $"{GetType().Name} requests a lookup, but the application context has no {nameof(ILookupService)}.");
 
-            var result = await lookups.FetchAsync<TLookup, TEntity>(GetType(), cancellationToken)
+            return await lookups.FetchAsync<TLookup, TEntity>(GetType(), cancellationToken)
                 .ConfigureAwait(false);
-
-            return result?.AsReadOnly();
         }
     }
 }

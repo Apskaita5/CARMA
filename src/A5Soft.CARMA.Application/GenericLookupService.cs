@@ -63,7 +63,7 @@ namespace A5Soft.CARMA.Application
 
 
         /// <inheritdoc />
-        public async Task<List<TLookup>> FetchAsync<TLookup, TEntity>(Type requesterType,
+        public async Task<LookupCache<TEntity, TLookup>> FetchAsync<TLookup, TEntity>(Type requesterType,
             CancellationToken ct = default)
             where TLookup : LookupBase<TEntity>
             where TEntity : class, IDomainEntity<TEntity>
@@ -72,7 +72,7 @@ namespace A5Soft.CARMA.Application
 
             Logger.LogMethodEntry(this.GetType(), nameof(FetchAsync), requesterType);
 
-            List<TLookup> result;
+            LookupCache<TEntity, TLookup> result;
             try
             {
                 if (_dataPortal.IsRemote)
@@ -80,8 +80,8 @@ namespace A5Soft.CARMA.Application
                     // kept for the scope: the server may filter the list for the scope's identity
                     if (!_clientCache.TryGet(typeof(TLookup), out result))
                     {
-                        result = await _dataPortal.FetchAsync<Type, List<TLookup>>(GetType(), requesterType,
-                            new[] { typeof(TLookup), typeof(TEntity) }, ct)
+                        result = await _dataPortal.FetchAsync<Type, LookupCache<TEntity, TLookup>>(GetType(),
+                            requesterType, new[] { typeof(TLookup), typeof(TEntity) }, ct)
                             .ConfigureAwait(false);
 
                         _clientCache.Set(typeof(TLookup), result, ClientCacheLifetimeAttribute.GetLifetime(typeof(TLookup))
@@ -92,7 +92,11 @@ namespace A5Soft.CARMA.Application
                 {
                     await AuthorizeAsync<TLookup>(requesterType, ct).ConfigureAwait(false);
 
-                    result = await DoFetchAsync<TLookup, TEntity>(ct).ConfigureAwait(false);
+                    var items = await DoFetchAsync<TLookup, TEntity>(ct)
+                        .ConfigureAwait(false)
+                        ?? throw new InvalidOperationException($"{GetType().FullName} fetched no {typeof(TLookup).Name} " +
+                            $"lookups (null): {nameof(DoFetchAsync)} returns an empty sequence for none.");
+                    result = new LookupCache<TEntity, TLookup>(items);
                 }
             }
             catch (Exception e)
@@ -112,8 +116,10 @@ namespace A5Soft.CARMA.Application
         /// <summary>
         /// Implement this method to fetch lookup value from a database or a server side cache.
         /// </summary>
+        /// <returns>the lookups (never null: an empty sequence for none), each with a distinct id; the base
+        /// wraps them in a <see cref="LookupCache{TEntity,TLookup}"/></returns>
         /// <remarks>If required, filter out the returned lookup values for the current user.</remarks>
-        protected abstract Task<List<TLookup>> DoFetchAsync<TLookup, TEntity>(CancellationToken ct)
+        protected abstract Task<IEnumerable<TLookup>> DoFetchAsync<TLookup, TEntity>(CancellationToken ct)
             where TLookup : LookupBase<TEntity>
             where TEntity : class, IDomainEntity<TEntity>;
 

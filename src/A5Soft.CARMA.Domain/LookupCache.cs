@@ -23,21 +23,28 @@ namespace A5Soft.CARMA.Domain
         /// Initializes a new instance of the LookupCache class that contains elements copied from the specified collection.
         /// </summary>
         /// <param name="items">The collection whose elements are copied to the new LookupCache.</param>
-        /// <returns>
-        /// An exception if the collection of items is null, or if any of the id values associated with the items within the collection are null.
-        /// </returns>
+        /// <exception cref="ArgumentNullException">the collection is null</exception>
+        /// <exception cref="InvalidOperationException">an item is null, or has a null ID, or two items have the same
+        /// ID</exception>
         public LookupCache(IEnumerable<TLookup> items)
         {
             if (null == items) throw new ArgumentNullException(nameof(items));
-            if (items.Any(i => null == i.Id)) throw new InvalidOperationException(
-                $"Lookup cannot have a null id value ({items.ToString()}).");
 
-            _readOnlyCollection = items.ToList().AsReadOnly();
+            var list = items.ToList();
 
-            _lookupById = new Dictionary<DomainEntityIdentity<TEntity>, TLookup>(items.Count());
-            foreach (var item in items)
+            if (list.Any(i => i == null || i.Id == null))
+                throw new InvalidOperationException("Lookup items cannot be null or have null IDs.");
+
+            _readOnlyCollection = list.AsReadOnly();
+
+            _lookupById = new Dictionary<DomainEntityIdentity<TEntity>, TLookup>(list.Count);
+
+            foreach (var item in list)
             {
-                _lookupById[item.Id] = item;
+                // a duplicate id would be listed twice but found once (the last)
+                if (_lookupById.ContainsKey(item.Id)) throw new InvalidOperationException(
+                    $"Lookup items have a duplicate ID {item.Id} ({typeof(TLookup).Name}).");
+                _lookupById.Add(item.Id, item);
             }
         }
 
@@ -59,12 +66,14 @@ namespace A5Soft.CARMA.Domain
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public TLookup FindById(DomainEntityIdentity<TEntity> id)
         {
+            if (null == id) return null;
             return _lookupById.TryGetValue(id, out var result) ? result : null;
         }
 
         /// <inheritdoc cref="ILookupCache{TLookup}.FindByKey(string)"/>
         public TLookup FindByKey(string normalizedKey)
         {
+            if (string.IsNullOrWhiteSpace(normalizedKey)) return null;
             return FindById(normalizedKey);
         }
 
@@ -78,6 +87,7 @@ namespace A5Soft.CARMA.Domain
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool Contains(DomainEntityIdentity<TEntity> id)
         {
+            if (null == id) return false;
             return _lookupById.ContainsKey(id);
         }
 
@@ -92,6 +102,11 @@ namespace A5Soft.CARMA.Domain
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetById(DomainEntityIdentity<TEntity> id, out TLookup lookup)
         {
+            if (null == id)
+            {
+                lookup = null;
+                return false;
+            }
             return _lookupById.TryGetValue(id, out lookup);
         }
 

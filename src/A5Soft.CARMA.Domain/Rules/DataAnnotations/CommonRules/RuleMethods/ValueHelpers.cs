@@ -23,6 +23,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             int significantDigits, bool allowEmptyStrings)
         {
             if (null == value || value == DBNull.Value) return false; // handles nullable types that does not have a value as well
+            if (IsNotFinite(value)) return false;   // NaN or an infinity: not a meaningful value
 
             bool isValid = true;
             if (isKeyReference)
@@ -45,8 +46,10 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             }
             else if (value is double doubleValue)
             {
-                if (allowNegative) isValid = !doubleValue.EqualsTo(0.0, significantDigits);
-                else isValid = doubleValue.GreaterThan(0.0, significantDigits);
+                if (double.IsNaN(doubleValue) || double.IsInfinity(doubleValue)) return false;
+                var rounded = doubleValue.AccountingRound(significantDigits);
+                if (allowNegative) isValid = !rounded.EqualsTo(0.0, significantDigits);
+                else isValid = rounded.GreaterThan(0.0, significantDigits);
             }
             else if (value is byte byteValue)
             {
@@ -70,8 +73,10 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             }
             else if (value is float floatValue)
             {
-                if (allowNegative) isValid = !((double)floatValue).EqualsTo(0.0, significantDigits);
-                else isValid = ((double)floatValue).GreaterThan(0.0, significantDigits);
+                if (float.IsNaN(floatValue) || float.IsInfinity(floatValue)) return false;
+                var rounded = ((double)floatValue).AccountingRound(significantDigits);
+                if (allowNegative) isValid = !rounded.EqualsTo(0.0, significantDigits);
+                else isValid = rounded.GreaterThan(0.0, significantDigits);
             }
             else if (value is sbyte sbyteValue) isValid = allowNegative ? sbyteValue != 0 : sbyteValue > 0;
             else if (value is ushort ushortValue) isValid = ushortValue > 0;
@@ -111,10 +116,10 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
                     return d.AccountingRound(digits).CompareTo(ToDecimal(limit).AccountingRound(digits));
 
                 case double dbl:
-                    return dbl.EqualsTo(limit, digits) ? 0 : dbl.CompareTo(limit);
+                    return CompareDoubles(dbl, limit, digits);
 
                 case float f:
-                    return ((double)f).EqualsTo(limit, digits) ? 0 : ((double)f).CompareTo(limit);
+                    return CompareDoubles(f, limit, digits);
 
                 default:
                     throw new InvalidOperationException(
@@ -200,7 +205,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             {
                 var x = Convert.ToDouble(a, CultureInfo.InvariantCulture);
                 var y = Convert.ToDouble(b, CultureInfo.InvariantCulture);
-                return x.EqualsTo(y, digits) ? 0 : x.CompareTo(y);
+                return CompareDoubles(x, y, digits);
             }
 
             if (type == typeof(DateTime))
@@ -237,6 +242,29 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             return Equals(operands.Value, operands.ReferenceValue);
         }
 
+        /// <summary>
+        /// Gets whether a value is a double or a float that is not a number or an infinity: it fails every rule
+        /// (a rule checks <see cref="IsNotFinite(object)"/> first, as no comparison result fails both ways).
+        /// </summary>
+        public static bool IsNotFinite(object value)
+            => (value is double d && (double.IsNaN(d) || double.IsInfinity(d)))
+            || (value is float f && (float.IsNaN(f) || float.IsInfinity(f)));
+
+        /// <summary>
+        /// Gets whether either operand is a double or a float that is not a number or an infinity.
+        /// </summary>
+        public static bool IsNotFinite(RefOperands operands)
+            => IsNotFinite(operands.Value) || IsNotFinite(operands.ReferenceValue);
+
+
+        // finite values compared rounded to the digits, as decimals are (1.004 equals 1 at 2 digits); NaN and
+        // infinities ordered as they are (rounding throws on them)
+        private static int CompareDoubles(double x, double y, int digits)
+        {
+            if (double.IsNaN(x) || double.IsInfinity(x) || double.IsNaN(y) || double.IsInfinity(y))
+                return x.CompareTo(y);
+            return x.AccountingRound(digits).CompareTo(y.AccountingRound(digits));
+        }
 
         private static bool IsIntegral(Type type)
             => type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(sbyte)

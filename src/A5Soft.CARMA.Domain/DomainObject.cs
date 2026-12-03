@@ -6,13 +6,10 @@ using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
 using A5Soft.CARMA.Domain.Reflection;
 using A5Soft.CARMA.Domain.Rules;
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 
 namespace A5Soft.CARMA.Domain
@@ -42,7 +39,8 @@ namespace A5Soft.CARMA.Domain
     /// It is never kept in a singleton service, a static field or a shared cache (lookups have their own cache).</item>
     /// <item><b>Binding.</b> <see cref="BindableBase.NotifyPropertyChangedEnabled"/> is off for a root until the UI
     /// turns it on (children are turned on by their parent). A long-lived subscriber to an object's events
-    /// unsubscribes, or it keeps the object alive.</item>
+    /// unsubscribes, or it keeps the object alive. <see cref="BindableBase.SuspendBindings"/> is for domain code, not
+    /// the GUI level: nothing is raised when it ends.</item>
     /// </list>
     /// </remarks>
     public abstract class DomainObject<T>
@@ -406,11 +404,15 @@ namespace A5Soft.CARMA.Domain
         /// next save operation.
         /// </summary>
         /// <remarks>
-        /// This method is part of the support for deferred deletion, where an object
+        /// <para>This method is part of the support for deferred deletion, where an object
         /// can be marked for deletion, but isn't actually deleted until the object
         /// is saved to the database. This method is called by the UI developer to
-        /// mark the object for deletion.
+        /// mark the object for deletion.</para>
+        /// <para>Refused for a child (<see cref="IsChild"/>): a child is deleted by removing it from its list. A child
+        /// removed from its parent (a field set to another value or null) is detached, a root: it can be deleted, and
+        /// is then held by no child field or list (a deleted child is refused).</para>
         /// </remarks>
+        /// <exception cref="NotSupportedException">the object is a child</exception>
         public virtual void Delete()
         {
             if (this.IsChild)
@@ -468,7 +470,6 @@ namespace A5Soft.CARMA.Domain
         #region Parent/Child link
 
         private IDomainObject _parent;
-        private bool _isChild;
 
 
         /// <inheritdoc cref="IChild.Parent" />
@@ -479,10 +480,11 @@ namespace A5Soft.CARMA.Domain
             => _parent;
 
         /// <inheritdoc cref="ITrackState.IsChild" />
+        /// <remarks>An object with a parent (<see cref="Parent"/>): a child removed from its parent is no child.</remarks>
         [Browsable(false)]
         [IgnorePropertyMetadata]
         public bool IsChild
-            => _isChild;
+            => null != _parent;
 
 
         /// <summary>
@@ -492,7 +494,6 @@ namespace A5Soft.CARMA.Domain
         protected virtual void SetParent(IDomainObject parent)
         {
             _parent = parent;
-            if (null != parent) MarkAsChild();
         }
 
         /// <inheritdoc cref="IChildInternal.SetParent" />
@@ -509,14 +510,6 @@ namespace A5Soft.CARMA.Domain
             NotifyPropertyChangedEnabled = true;
         }
 
-        /// <summary>
-        /// Marks the object as being a child object.
-        /// </summary>
-        protected void MarkAsChild()
-        {
-            _isChild = true;
-        }
-
         #endregion
 
         #region Child bindings
@@ -527,6 +520,8 @@ namespace A5Soft.CARMA.Domain
         /// Registers current child fields values.
         /// Should be invoked in a constructor after the initialization is completed.
         /// </summary>
+        /// <exception cref="InvalidOperationException">a child belongs to another object, is deleted, or is held by two
+        /// child fields</exception>
         protected void RegisterCurrentChildValues() => _childrenManager.RestoreEventHooks();
 
         /// <summary>
@@ -545,12 +540,14 @@ namespace A5Soft.CARMA.Domain
         /// <param name="newValue">new field value</param>
         /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
         /// <exception cref="InvalidOperationException">no field is marked [ChildField] for the property, or the field
-        /// passed is not that one</exception>
+        /// passed is not that one; or the child belongs to another object, is deleted, or is held by another child
+        /// field</exception>
         protected void SetChildField<TValue>(string propertyName, ref TValue field, TValue newValue)
             where TValue : class
         {
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
             _childrenManager.EnsureFieldFor(propertyName, field);
+            _childrenManager.EnsureFree(propertyName, newValue);
 
             _childrenManager.UnregisterChildValueFor(propertyName);
 
@@ -645,12 +642,27 @@ namespace A5Soft.CARMA.Domain
 
         #endregion
 
+        #region Equality
+
+        /// <summary>
+        /// Gets whether the object is this very instance: a domain object is equal to itself only.
+        /// </summary>
+        /// <param name="obj">the object to compare with</param>
+        /// <returns>true if <paramref name="obj"/> is this instance, otherwise false</returns>
+        /// <remarks>Sealed: lists (BindingList, <see cref="DomainBindingList{TChild}"/>) find their children by
+        /// Equals (Remove, IndexOf, Contains), so an equality by value (e.g. by Id) would remove, move or commit
+        /// another child (two new entities have no Id). Compare entities by their Id instead.</remarks>
+        public sealed override bool Equals(object obj) => ReferenceEquals(this, obj);
+
+        /// <summary>
+        /// Gets the hash code of this very instance (see <see cref="Equals(object)"/>).
+        /// </summary>
+        /// <returns>the instance's hash code</returns>
+        public sealed override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
+
+        #endregion
+
         #region Property Setters
-
-        // the names of the properties of each type (and their short names, for explicit interface implementations)
-        private static readonly ConcurrentDictionary<Type, HashSet<string>> _propertyNames =
-            new ConcurrentDictionary<Type, HashSet<string>>();
-
 
         /// <summary>
         /// Checks the name of the property a value setter is invoked for: a property of this object's type.
@@ -666,25 +678,11 @@ namespace A5Soft.CARMA.Domain
         {
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
 
-            var names = _propertyNames.GetOrAdd(GetType(), GetPropertyNames);
-            if (!names.Contains(propertyName)) throw new InvalidOperationException(
+            if (!RulesManager.Metadata.HasProperty(propertyName)) throw new InvalidOperationException(
                 $"Type {GetType().FullName} has no property {propertyName}: a value setter called from a method (rather " +
                 "than from the property's setter) is given the property's name, e.g. propertyName: nameof(Status).");
 
             return propertyName;
-        }
-
-        private static HashSet<string> GetPropertyNames(Type type)
-        {
-            var result = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var property in type.GetPropertiesInHierarchy())
-            {
-                _ = result.Add(property.Name);
-                // an explicit interface implementation is named after its interface
-                var dot = property.Name.LastIndexOf('.');
-                if (dot >= 0) _ = result.Add(property.Name.Substring(dot + 1));
-            }
-            return result;
         }
 
         /// <summary>
@@ -744,7 +742,8 @@ namespace A5Soft.CARMA.Domain
         /// <returns>true if the value has changed, otherwise false</returns>
         /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
         /// <exception cref="InvalidOperationException">the type has no property of that name, no [ChildField] for it, or
-        /// the field passed is not the one marked [ChildField] for it</exception>
+        /// the field passed is not the one marked [ChildField] for it; or the child belongs to another object, is
+        /// deleted, or is held by another child field</exception>
         /// <remarks>Does the following:
         /// 1. Checks if the new and old values are not the same instance (if so, returns false);
         /// 2. Checks if the property is not locked due to the entity state (if so, raises binding event and returns false);
@@ -753,7 +752,10 @@ namespace A5Soft.CARMA.Domain
         /// 5. Updates property value to the new one;
         /// 6. Hooks the new child (sets its parent, binding options and event handlers);
         /// 7. Marks the object dirty and invokes post processing action or, if it's null, PropertyHasChanged
-        /// (i.e. checks rules and raises binding event).</remarks>
+        /// (i.e. checks rules and raises binding event).
+        /// <para>The old child is detached, not deleted: unlike a list, a child field keeps no deleted children. A
+        /// stored child is edited in place; if the app replaces it, the repository deletes the former child (e.g. by
+        /// the parent's key).</para></remarks>
         protected bool SetChildPropertyValue<TValue>(ref TValue field, TValue newValue, Action postProcessing = null,
             [CallerMemberName] string propertyName = null)
             where TValue : class
@@ -762,6 +764,8 @@ namespace A5Soft.CARMA.Domain
             _childrenManager.EnsureFieldFor(propertyName, field);
 
             if (ReferenceEquals(field, newValue)) return false;
+
+            _childrenManager.EnsureFree(propertyName, newValue);
 
             if (!CanWriteProperty(propertyName))
             {
@@ -1462,7 +1466,9 @@ namespace A5Soft.CARMA.Domain
 
             // compared as stored: rounded, so that a value rounding to the stored one is no change
             var value = newValue.AccountingRound(digits);
-            if (field.AccountingRound(digits).EqualsTo(value, digits)) return false;
+            // a stored NaN or infinity (e.g. from a DTO) is not rounded: any number replaces it
+            if (!double.IsNaN(field) && !double.IsInfinity(field)
+                && field.AccountingRound(digits).EqualsTo(value, digits)) return false;
 
             return ApplyValue(propertyName, ref field, value, postProcessing);
         }
@@ -1498,7 +1504,8 @@ namespace A5Soft.CARMA.Domain
 
             // compared as stored: rounded, so that a value rounding to the stored one is no change
             var value = newValue?.AccountingRound(digits);
-            if (field.HasValue && value.HasValue
+            // a stored NaN or infinity (e.g. from a DTO) is not rounded: any number (or null) replaces it
+            if (field.HasValue && value.HasValue && !double.IsNaN(field.Value) && !double.IsInfinity(field.Value)
                 && field.Value.AccountingRound(digits).EqualsTo(value.Value, digits)) return false;
 
             return ApplyValue(propertyName, ref field, value, postProcessing);
@@ -1639,6 +1646,42 @@ namespace A5Soft.CARMA.Domain
                 newValue, $"Property {propertyName} cannot be set to {newValue}: not a value of {typeof(TEnum).FullName}.");
 
             if (EqualityComparer<TEnum>.Default.Equals(newValue, field)) return false;
+
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
+        }
+
+        /// <summary>
+        /// Property setter that shall be used to set nullable enum properties.
+        /// </summary>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value; null for none</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        /// <typeparam name="TEnum">the enum type</typeparam>
+        /// <exception cref="InvalidOperationException">the type is not an enum</exception>
+        /// <exception cref="ArgumentOutOfRangeException">the value is not null nor one the enum defines (for a [Flags]
+        /// enum, it has a bit the enum does not define)</exception>
+        protected bool SetEnumPropertyValue<TEnum>(ref TEnum? field, TEnum? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
+            where TEnum : struct, IConvertible
+        {
+            if (!typeof(TEnum).IsEnum) throw new InvalidOperationException(
+                $"Method SetEnumPropertyValue<TEnum> only supports enums while the type passed is {typeof(TEnum).FullName}.");
+            if (newValue.HasValue && !typeof(TEnum).GetEnumInfo().IsDefined(newValue.Value))
+                throw new ArgumentOutOfRangeException(nameof(newValue), newValue.Value, $"Property {propertyName} " +
+                    $"cannot be set to {newValue.Value}: not a value of {typeof(TEnum).FullName}.");
+
+            if (Nullable.Equals(newValue, field)) return false;
 
             return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }

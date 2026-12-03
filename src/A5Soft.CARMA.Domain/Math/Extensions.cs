@@ -24,6 +24,8 @@ namespace A5Soft.CARMA.Domain.Math
         /// <exception cref="ArgumentOutOfRangeException">Round order should be between 0 and 15.</exception>
         /// <remarks>Implements custom AwayFromZero rounding for double values.
         /// Used for consistent rounding behaviour.</remarks>
+        /// <exception cref="ArgumentException">When parameter is <see cref="double.IsNaN"/>
+        /// or <see cref="double.IsInfinity"/></exception>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static double AccountingRound(this double value, int digits)
@@ -32,9 +34,8 @@ namespace A5Soft.CARMA.Domain.Math
             if (digits < 0 || digits > 15)
                 throw new ArgumentOutOfRangeException(nameof(digits), digits,
                     $"Round order value {digits} is invalid, should be in range 0 to 15.");
-
-            // NaN and infinities have nothing to round (and Math.Sign throws on NaN)
-            if (double.IsNaN(value) || double.IsInfinity(value)) return value;
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(value));
 
             var sign = System.Math.Sign(value);
             value = System.Math.Abs(value);
@@ -77,11 +78,18 @@ namespace A5Soft.CARMA.Domain.Math
         /// Compares double values for equality using double.Epsilon.
         /// </summary>
         /// <param name="value">the first value to compare</param>
-        /// <param name="valueToCompare">the second value to compare</param> 
+        /// <param name="valueToCompare">the second value to compare</param>
+        /// <exception cref="ArgumentException">When parameters are <see cref="double.IsNaN"/>
+        /// or <see cref="double.IsInfinity"/></exception>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static bool EqualsTo(this double value, double valueToCompare)
         {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(value));
+            if (double.IsNaN(valueToCompare) || double.IsInfinity(valueToCompare))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(valueToCompare));
+
             return !((System.Math.Abs(value - valueToCompare) > double.Epsilon));
         }
 
@@ -90,11 +98,18 @@ namespace A5Soft.CARMA.Domain.Math
         /// </summary>
         /// <param name="value">the first value to compare</param>
         /// <param name="valueToCompare">the second value to compare</param>
-        /// <param name="epsilon">the max value diff to ignore</param> 
+        /// <param name="epsilon">the max value diff to ignore</param>
+        /// <exception cref="ArgumentException">When parameters are <see cref="double.IsNaN"/>
+        /// or <see cref="double.IsInfinity"/></exception>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static bool EqualsTo(this double value, double valueToCompare, double epsilon)
         {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(value));
+            if (double.IsNaN(valueToCompare) || double.IsInfinity(valueToCompare))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(valueToCompare));
+
             return !((System.Math.Abs(value - valueToCompare) > epsilon));
         }
 
@@ -103,11 +118,18 @@ namespace A5Soft.CARMA.Domain.Math
         /// </summary>
         /// <param name="value">the first value to compare</param>
         /// <param name="valueToCompare">the second value to compare</param>
-        /// <param name="roundOrder">the round order applicable</param> 
+        /// <param name="roundOrder">the round order applicable</param>
+        /// <exception cref="ArgumentException">When parameters are <see cref="double.IsNaN"/>
+        /// or <see cref="double.IsInfinity"/></exception>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static bool EqualsTo(this double value, double valueToCompare, int roundOrder)
         {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(value));
+            if (double.IsNaN(valueToCompare) || double.IsInfinity(valueToCompare))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(valueToCompare));
+
             return !((System.Math.Abs(value - valueToCompare) > 
                 (1.0 / System.Math.Pow(10.0, roundOrder + 1))));
         }
@@ -117,10 +139,17 @@ namespace A5Soft.CARMA.Domain.Math
         /// </summary>
         /// <param name="value">the first value to compare</param>
         /// <param name="valueToCompare">the second value to compare</param>
+        /// <exception cref="ArgumentException">When parameters are <see cref="double.IsNaN"/>
+        /// or <see cref="double.IsInfinity"/></exception>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static bool GreaterThan(this double value, double valueToCompare)
         {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(value));
+            if (double.IsNaN(valueToCompare) || double.IsInfinity(valueToCompare))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(valueToCompare));
+
             return ((value - valueToCompare) > double.Epsilon);
         }
 
@@ -129,11 +158,18 @@ namespace A5Soft.CARMA.Domain.Math
         /// </summary>
         /// <param name="value">the first value to compare</param>
         /// <param name="valueToCompare">the second value to compare</param>
-        /// <param name="epsilon">the max value diff to ignore</param> 
+        /// <param name="epsilon">the max value diff to ignore</param>
+        /// <exception cref="ArgumentException">When parameters are <see cref="double.IsNaN"/>
+        /// or <see cref="double.IsInfinity"/></exception>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static bool GreaterThan(this double value, double valueToCompare, double epsilon)
         {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(value));
+            if (double.IsNaN(valueToCompare) || double.IsInfinity(valueToCompare))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(valueToCompare));
+
             return ((value - valueToCompare) > epsilon);
         }
 
@@ -143,10 +179,17 @@ namespace A5Soft.CARMA.Domain.Math
         /// <param name="value">the first value to compare</param>
         /// <param name="valueToCompare">the second value to compare</param>
         /// <param name="roundOrder">the round order applicable</param>
+        /// <exception cref="ArgumentException">When parameters are <see cref="double.IsNaN"/>
+        /// or <see cref="double.IsInfinity"/></exception>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static bool GreaterThan(this double value, double valueToCompare, int roundOrder)
         {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(value));
+            if (double.IsNaN(valueToCompare) || double.IsInfinity(valueToCompare))
+                throw new ArgumentException("Parameter is not a number or infinity.", nameof(valueToCompare));
+
             return ((value - valueToCompare) > (1.0 / System.Math.Pow(10.0, roundOrder + 1)));
         }
     }

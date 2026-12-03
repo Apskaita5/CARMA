@@ -1,15 +1,12 @@
-﻿using System;
+﻿using A5Soft.CARMA.Domain.Metadata;
+using System;
 using System.Collections.Generic;
-using System.Linq;
-using A5Soft.CARMA.Domain.Metadata;
-using A5Soft.CARMA.Domain.Rules.DataAnnotations;
 
 namespace A5Soft.CARMA.Domain.Rules
 {
     /// <summary>
     /// A broken rules manager for a business entity.
     /// </summary>
-    [Serializable]
     internal sealed class BrokenRulesManager<T> : BrokenRules
         where T: DomainObject<T>
     {

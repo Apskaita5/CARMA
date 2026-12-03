@@ -40,7 +40,7 @@ namespace A5Soft.CARMA.Domain.Files
                 case FileType.Doc:
                     return FileContentType.MsWord;
                 case FileType.Docx:
-                    return FileContentType.MsWord;
+                    return FileContentType.OpenXmlWord;
                 case FileType.GZip:
                     return FileContentType.GZip;
                 case FileType.Html:
@@ -62,7 +62,7 @@ namespace A5Soft.CARMA.Domain.Files
                 case FileType.Xls:
                     return FileContentType.MsExcel;
                 case FileType.Xlsx:
-                    return FileContentType.MsExcel;
+                    return FileContentType.OpenXmlExcel;
                 case FileType.Zip:
                     return FileContentType.Zip;
                 case FileType.Xml:

@@ -45,6 +45,11 @@ namespace A5Soft.CARMA.Domain.Rules
         /// </summary>
         public string EntityDisplayName { get; }
 
+        /// <summary>
+        /// Gets whether the node and its children hold no broken rule of any severity.
+        /// </summary>
+        internal bool IsEmpty => _brokenRules.Count < 1 && _childEntitiesBrokenRules.All(c => c.IsEmpty);
+
 
         /// <summary>
         /// Adds a child node for a child entity broken rules.

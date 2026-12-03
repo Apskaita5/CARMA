@@ -15,9 +15,13 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
                 ruleMetadata, out var op))
                 return null;
 
-            var comparison = ValueHelpers.CompareValues(op, ruleMetadata.SignificantDigits,
-                ruleMetadata.EvaluateTime);
-            if (comparison > 0 || (comparison == 0 && ruleMetadata.EqualValuesAreValid)) return null;
+            // NaN or an infinity (on either side) compares to nothing: the rule fails
+            if (!ValueHelpers.IsNotFinite(op))
+            {
+                var comparison = ValueHelpers.CompareValues(op, ruleMetadata.SignificantDigits,
+                    ruleMetadata.EvaluateTime);
+                if (comparison > 0 || (comparison == 0 && ruleMetadata.EqualValuesAreValid)) return null;
+            }
 
             return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), op.ReferenceProperty.GetDisplayName());
         }

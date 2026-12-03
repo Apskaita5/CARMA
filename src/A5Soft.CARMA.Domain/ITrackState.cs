@@ -162,14 +162,11 @@ namespace A5Soft.CARMA.Domain
         /// </remarks>
         /// <returns>A value indicating if this object is both dirty and valid (or deleted and stored).</returns>
         bool IsSavable { get; }
-        
+
         /// <summary>
-        /// Returns true if this is a child object, false if it is a root object.
+        /// Returns true if the object has a parent (<see cref="IChild.Parent"/>): it is held in a child field or a
+        /// child list; false for a root or a detached object (removed from its parent).
         /// </summary>
-        /// <remarks>
-        /// An object should be marked as a child object unless it is the
-        /// top most object (root object) in a domain object graph.
-        /// </remarks>
         /// <returns>A value indicating if this a child object.</returns>
         bool IsChild { get; }
 

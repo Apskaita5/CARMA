@@ -91,8 +91,22 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
         /// <summary>
         /// Restores all the event handlers for each of the child fields associated with the Parent object.
         /// </summary>
+        /// <exception cref="InvalidOperationException">one child is held by two fields</exception>
         public void RestoreEventHooks()
         {
+            // the fields assigned directly (in a constructor): one instance in two fields
+            var held = ChildFields
+                .Select(f => (Field: f, Value: f.GetValue(_parent)))
+                .Where(f => null != f.Value)
+                .ToList();
+
+            for (var i = 0; i < held.Count; i++)
+                for (var j = i + 1; j < held.Count; j++)
+                    if (ReferenceEquals(held[i].Value, held[j].Value)) throw new InvalidOperationException(
+                        $"Child {held[i].Value} is held by properties {held[i].Field.PropertyName} and " +
+                        $"{held[j].Field.PropertyName} of {typeof(TClass).FullName}: a child is held by one property; " +
+                        "assign a copy.");
+
             foreach (var item in ChildFields)
             {
                 item.AddEventsFor(_parent);
@@ -178,7 +192,8 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
         }
 
         /// <summary>
-        /// Adds the broken rules of children to the specified BrokenRulesTreeNode.
+        /// Adds the broken rules of children to the specified BrokenRulesTreeNode: each child that holds a broken rule
+        /// of any severity (warnings and information of a valid child included).
         /// </summary>
         /// <param name="treeNode">The BrokenRulesTreeNode to which the broken rules are to be added.
         /// If it's null, an ArgumentNullException will be thrown.</param>
@@ -189,11 +204,34 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
             foreach (var item in ChildFields)
             {
                 var stateful = item.GetChildAsStateful(_parent);
-                if (null != stateful && !stateful.IsValid)
-                    treeNode.AddBrokenRulesForChild(stateful.GetBrokenRulesTree(false));
+                if (null == stateful) continue;
+
+                // by the rules held, not by validity: a valid child's warnings belong in the tree too
+                var childTree = stateful.GetBrokenRulesTree(false);
+                if (!childTree.IsEmpty) treeNode.AddBrokenRulesForChild(childTree);
             }
         }
 
+
+        /// <summary>
+        /// Checks that a child can be held by the parent's property: it belongs to no other object (or list), is not
+        /// deleted and is held by no other child field of the parent.
+        /// </summary>
+        /// <param name="propertyName">the name of the property to hold the child</param>
+        /// <param name="child">the child to hold; null for none</param>
+        /// <exception cref="InvalidOperationException">the child belongs to another object or property, or is
+        /// deleted</exception>
+        public void EnsureFree(string propertyName, object child)
+        {
+            ChildFieldManager<TClass>.EnsureFree(_parent, child);
+            if (null == child) return;
+
+            // one instance in two fields: clearing either would detach it (no parent) while the other still holds it
+            var other = ChildFields.FirstOrDefault(f => !f.PropertyName.Equals(propertyName, StringComparison.Ordinal)
+                && ReferenceEquals(f.GetValue(_parent), child));
+            if (null != other) throw new InvalidOperationException($"Child {child} is held by property " +
+                $"{other.PropertyName} of {typeof(TClass).FullName}: a child is held by one property; set a copy.");
+        }
 
         private ChildFieldManager<TClass> GetField(string propertyName)
         {

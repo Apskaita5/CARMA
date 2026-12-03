@@ -97,6 +97,8 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// apply with using pattern to temporally disable binding events
         /// </summary>
+        /// <remarks>For domain code (e.g. a merge), not for the GUI level: no notification is raised when the
+        /// suspension ends, so code that uses it on an object bound to a GUI refreshes the GUI afterwards.</remarks>
         public IDisposable SuspendBindings()
             => new SuspendBindingsInt(this);
 
@@ -215,6 +217,12 @@ namespace A5Soft.CARMA.Domain
         {
             if (NotifyPropertyChangingEnabled && _suspendBinding < 1)
             {
+                // no names: the whole object
+                if (null == propertyNames || propertyNames.Length < 1)
+                {
+                    OnUnknownPropertyChanging();
+                    return;
+                }
                 foreach (var propertyName in propertyNames)
                 {
                     PropertyChanging?.Invoke(this, new PropertyChangingEventArgs(propertyName));

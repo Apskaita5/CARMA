@@ -140,6 +140,21 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
             return _info.Getter(parent) as ITrackState;
         }
 
+        /// <summary>
+        /// Checks that a child can be held by a parent: it belongs to no other object (or list) and is not deleted.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">the child belongs to another object, or is deleted</exception>
+        internal static void EnsureFree(TClass parent, object child)
+        {
+            if (child is IChild withParent && null != withParent.Parent && !ReferenceEquals(withParent.Parent, parent))
+                throw new InvalidOperationException($"Child {child} belongs to another object " +
+                    $"({withParent.Parent.GetType().Name}): remove it there first, or set a copy.");
+            // a deleted child (removed from a list, or detached and deleted) would be deleted by its list's parent and
+            // kept by this one; a child field never holds a deleted child (Delete is refused for a child)
+            if (child is ITrackState state && state.IsDeleted)
+                throw new InvalidOperationException($"Child {child} is deleted: set a copy (as new) instead.");
+        }
+
         #region Container
 
         /// <summary>
@@ -173,6 +188,9 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
             public void AddEventsFor(TClass parent, Object child, string PropertyName)
             {
                 if (null == parent) throw new ArgumentNullException(nameof(parent));
+
+                // a child of another object is never taken over (it would be in two graphs)
+                EnsureFree(parent, child);
 
                 // idempotent: the handlers of a previous call (on this or another child) are removed first
                 RemoveEventsFor(parent, _hookedChild, PropertyName);

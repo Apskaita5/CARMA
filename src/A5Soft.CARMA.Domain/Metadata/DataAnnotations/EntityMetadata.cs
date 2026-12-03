@@ -20,6 +20,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
 
         private readonly ClassDescriptionAttribute _descriptionAttribute = null;
         private readonly Assembly _descriptionAssembly = null;
+        private readonly HashSet<string> _allPropertyNames;
 
         #endregion
 
@@ -58,6 +59,23 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                 .Select(p => p.Name)
                 .ToList().AsReadOnly();
 
+            // every other instance property, of any visibility (and of the interfaces an interface extends); an
+            // explicit interface implementation also by its short name
+            var allProperties = entityType.GetPropertiesInHierarchy()
+                .Concat(entityType.IsInterface
+                    ? entityType.GetInterfaces().SelectMany(i => i.GetProperties())
+                    : Enumerable.Empty<PropertyInfo>());
+            var known = new HashSet<string>(PropertyNames, StringComparer.Ordinal);
+            IgnoredPropertyNames = allProperties
+                .SelectMany(p => p.Name.Contains('.')
+                    ? new[] { p.Name, p.Name.Substring(p.Name.LastIndexOf('.') + 1) }
+                    : new[] { p.Name })
+                .Where(n => !known.Contains(n))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(n => n, StringComparer.Ordinal)
+                .ToList().AsReadOnly();
+            _allPropertyNames = new HashSet<string>(known.Concat(IgnoredPropertyNames), StringComparer.Ordinal);
+
             var relevantMethods = entityType.GetMethods(
                     BindingFlags.Instance | BindingFlags.Public)
                 .Select(m => (Method: m,
@@ -88,6 +106,9 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
         /// <inheritdoc cref="IEntityMetadata.PropertyNames" />
         public IReadOnlyList<string> PropertyNames { get; }
 
+        /// <inheritdoc cref="IEntityMetadata.IgnoredPropertyNames" />
+        public IReadOnlyList<string> IgnoredPropertyNames { get; }
+
         /// <inheritdoc cref="IEntityMetadata.Methods" />
         public ReadOnlyDictionary<string, IMethodMetadata> Methods { get; }
 
@@ -104,6 +125,10 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
             if (null == propertyName) return null;
             return Properties.TryGetValue(propertyName, out var result) ? result : null;
         }
+
+        /// <inheritdoc cref="IEntityMetadata.HasProperty" />
+        public bool HasProperty(string propertyName)
+            => null != propertyName && _allPropertyNames.Contains(propertyName);
 
         /// <inheritdoc cref="IEntityMetadata.GetDisplayNameForNew" />
         public string GetDisplayNameForNew()

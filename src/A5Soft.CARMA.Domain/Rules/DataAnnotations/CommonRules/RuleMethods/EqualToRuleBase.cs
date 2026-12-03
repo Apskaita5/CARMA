@@ -14,7 +14,9 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             if (!ValueHelpers.TryGetOperands(instance, value, entityMetadata, propertyMetadata, ruleMetadata, out var op))
                 return null;
 
-            if (ValueHelpers.ValuesEqual(op, ruleMetadata.SignificantDigits, ruleMetadata.StringComparison))
+            // NaN or an infinity (on either side) equals nothing
+            if (!ValueHelpers.IsNotFinite(op)
+                && ValueHelpers.ValuesEqual(op, ruleMetadata.SignificantDigits, ruleMetadata.StringComparison))
                 return null;
 
             return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), op.ReferenceProperty.GetDisplayName());

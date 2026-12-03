@@ -39,6 +39,13 @@ namespace A5Soft.CARMA.Domain.Metadata
         IReadOnlyList<string> PropertyNames { get; }
 
         /// <summary>
+        /// Gets the names of the entity's other instance properties, which have no metadata: those marked
+        /// [IgnorePropertyMetadata] and the non-public ones (of any visibility, in the type's hierarchy), explicit
+        /// interface implementations also by their short names; ordered by name.
+        /// </summary>
+        IReadOnlyList<string> IgnoredPropertyNames { get; }
+
+        /// <summary>
         /// Gets a collection of metadata descriptions for entity methods.
         /// </summary>
         ReadOnlyDictionary<string, IMethodMetadata> Methods { get; }
@@ -58,6 +65,14 @@ namespace A5Soft.CARMA.Domain.Metadata
         /// <returns>a <see cref="IPropertyMetadata"/> instance for the property specified
         /// (null if no metadata for the property)</returns>
         IPropertyMetadata GetPropertyMetadata(string propertyName);
+
+        /// <summary>
+        /// Gets whether the entity has an instance property of the name, with metadata (<see cref="PropertyNames"/>) or
+        /// without (<see cref="IgnoredPropertyNames"/>).
+        /// </summary>
+        /// <param name="propertyName">the name of the property</param>
+        /// <returns>true if it has one, otherwise false (also for null)</returns>
+        bool HasProperty(string propertyName);
 
         /// <summary>
         /// Gets a localized value that is used for display in the UI
