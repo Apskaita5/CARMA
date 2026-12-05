@@ -1,7 +1,6 @@
 ﻿using A5Soft.CARMA.Application.Authorization.Identity;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Metadata;
-using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -30,11 +29,10 @@ namespace A5Soft.CARMA.Application.UseCases.Queries
         /// <returns>the result</returns>
         public Task<TResult> QueryAsync(CancellationToken cancellationToken = default)
         {
-            // cached on the client only if the result type says so
-            return RunCachedReadOnlyAsync(typeof(TResult),
-                ClientCacheLifetimeAttribute.GetLifetime(typeof(TResult)) ?? TimeSpan.Zero, null,
-                (dp, ct) => dp.FetchAsync<TResult>(GetType(), ct),
-                DoQueryAsync, cancellationToken);
+            // never cached: a cached view of a domain singleton is a singleton lookup (SingletonLookupUseCaseBase)
+            return RunReadOnlyAsync((dp, ct) => dp.FetchAsync<TResult>(GetType(), ct),
+                async ct => QueryResultChecks.CheckSingle(await DoQueryAsync(ct).ConfigureAwait(false),
+                GetType()), cancellationToken);
         }
 
         /// <summary>
@@ -44,7 +42,8 @@ namespace A5Soft.CARMA.Application.UseCases.Queries
 
 
         /// <summary>
-        /// Runs the query.
+        /// Runs the query. Never returns null: throws the app's business exception when the data is not found (the base
+        /// refuses null with an InvalidOperationException).
         /// </summary>
         /// <param name="cancellationToken">a token to cancel the query</param>
         protected abstract Task<TResult> DoQueryAsync(CancellationToken cancellationToken);

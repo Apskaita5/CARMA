@@ -1,4 +1,5 @@
 ﻿using A5Soft.CARMA.Application.Authorization.Identity;
+using A5Soft.CARMA.Application.Caching;
 using A5Soft.CARMA.Domain;
 using System;
 using System.Threading.Tasks;
@@ -32,18 +33,25 @@ namespace A5Soft.CARMA.Application.UseCases.Entities
         }
 
         /// <summary>
-        /// Drops what the change has made stale from the scope's client cache, after it has succeeded: by default the
-        /// lookups of the entity. Override to drop more, e.g. a cached query result
-        /// (<c>Context.ClientCache.Invalidate(typeof(TResult))</c>).
+        /// Drops what the change may have made stale from the scope's client cache, once the call has ended, whether it
+        /// succeeded or not (a call that failed on the way back may have been committed): by default the lookups of the
+        /// entity and of its child entities (<see cref="ClientCacheExtensions.InvalidateEntityWithChildren"/>).
+        /// Override to drop more, calling the base.
         /// </summary>
-        protected virtual void InvalidateClientCache() => Context.ClientCache.InvalidateEntity(typeof(TEntity));
+        protected virtual void InvalidateClientCache() => Context.ClientCache.InvalidateEntityWithChildren(typeof(TEntity));
 
         private async Task DeleteCoreAsync(DomainEntityIdentity<TEntity> id)
         {
-            await RunAsync(dp => dp.InvokeAsync(GetType(), id), () => DoDeleteAsync(id), id, nameof(DeleteAsync))
-                .ConfigureAwait(false);
-
-            InvalidateClientCache();
+            try
+            {
+                await RunAsync(dp => dp.InvokeAsync(GetType(), id),
+                    () => DoDeleteAsync(id), id, nameof(DeleteAsync))
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                InvalidateClientCache();
+            }
         }
 
         /// <summary>

@@ -7,7 +7,9 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "A5Soft.CARMA.Domain", "A5So
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "A5Soft.CARMA.Application", "A5Soft.CARMA.Application\A5Soft.CARMA.Application.csproj", "{31D272E0-39B5-4164-9F3E-63E7ED4E3E44}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "A5Soft.CARMA.Domain.Test", "A5Soft.CARMA.Domain.Test\A5Soft.CARMA.Domain.Test.csproj", "{5A548DBB-7F09-4FD0-A189-FAD7E0BBFA58}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "A5Soft.CARMA.Domain.Test", "A5Soft.CARMA.Domain.Test\A5Soft.CARMA.Domain.Test.csproj", "{5A548DBB-7F09-4FD0-A189-FAD7E0BBFA58}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "A5Soft.CARMA.Application.Test", "A5Soft.CARMA.Application.Test\A5Soft.CARMA.Application.Test.csproj", "{06BFE19E-F9B4-4B0D-A689-6EBBB42F2B70}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -27,6 +29,10 @@ Global
 		{5A548DBB-7F09-4FD0-A189-FAD7E0BBFA58}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5A548DBB-7F09-4FD0-A189-FAD7E0BBFA58}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5A548DBB-7F09-4FD0-A189-FAD7E0BBFA58}.Release|Any CPU.Build.0 = Release|Any CPU
+		{06BFE19E-F9B4-4B0D-A689-6EBBB42F2B70}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{06BFE19E-F9B4-4B0D-A689-6EBBB42F2B70}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{06BFE19E-F9B4-4B0D-A689-6EBBB42F2B70}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{06BFE19E-F9B4-4B0D-A689-6EBBB42F2B70}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

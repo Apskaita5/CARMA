@@ -2,7 +2,6 @@
 using A5Soft.CARMA.Application.Authorization.Identity;
 using A5Soft.CARMA.Application.Caching;
 using A5Soft.CARMA.Application.DataPortal;
-using A5Soft.CARMA.Application.Retry;
 using A5Soft.CARMA.Domain;
 using System;
 using System.Collections.Generic;
@@ -25,7 +24,10 @@ namespace A5Soft.CARMA.Application
     /// Therefore we need a service that is only accessible by use cases
     /// which transfers authorization responsibility to them.
     /// E.g. save invoice use case shall be responsible for providing all the necessary lookups
-    /// for a user in order to edit an invoice.</remarks>
+    /// for a user in order to edit an invoice.
+    /// <para>In a remote deployment the client keeps each lookup list for the scope (<see cref="IClientCache"/>): a
+    /// cached list is served without asking the server, so without authorizing again; whether the requester declares
+    /// the lookup is checked either way.</para></remarks>
     public abstract class GenericLookupService : ILookupService
     {
         private readonly IClientDataPortal _dataPortal;
@@ -75,22 +77,27 @@ namespace A5Soft.CARMA.Application
             LookupCache<TEntity, TLookup> result;
             try
             {
+                // on the client too, so that a lookup the use case does not list fails whether it is cached or not
+                CheckRequester<TLookup>(requesterType);
+
                 if (_dataPortal.IsRemote)
                 {
                     // kept for the scope: the server may filter the list for the scope's identity
                     if (!_clientCache.TryGet(typeof(TLookup), out result))
                     {
+                        var version = _clientCache.Version;
                         result = await _dataPortal.FetchAsync<Type, LookupCache<TEntity, TLookup>>(GetType(),
                             requesterType, new[] { typeof(TLookup), typeof(TEntity) }, ct)
                             .ConfigureAwait(false);
 
                         _clientCache.Set(typeof(TLookup), result, ClientCacheLifetimeAttribute.GetLifetime(typeof(TLookup))
-                            ?? _clientCache.DefaultLifetime, typeof(TEntity));
+                            ?? _clientCache.DefaultLifetime, version, typeof(TEntity));
                     }
                 }
                 else
                 {
-                    await AuthorizeAsync<TLookup>(requesterType, ct).ConfigureAwait(false);
+                    var authorizer = AuthorizationProvider.GetAuthorizer(requesterType);
+                    await _authenticationStateProvider.AuthorizeAsync(authorizer, ct).ConfigureAwait(false);
 
                     var items = await DoFetchAsync<TLookup, TEntity>(ct)
                         .ConfigureAwait(false)
@@ -118,20 +125,22 @@ namespace A5Soft.CARMA.Application
         /// </summary>
         /// <returns>the lookups (never null: an empty sequence for none), each with a distinct id; the base
         /// wraps them in a <see cref="LookupCache{TEntity,TLookup}"/></returns>
-        /// <remarks>If required, filter out the returned lookup values for the current user.</remarks>
+        /// <remarks>The list is the same for every use case requesting it: the client keeps one per lookup type for
+        /// the scope (a list that depends on the requester is another lookup type). If required, filter it for the
+        /// current identity or tenant: the client's cache is cleared when the identity changes.</remarks>
         protected abstract Task<IEnumerable<TLookup>> DoFetchAsync<TLookup, TEntity>(CancellationToken ct)
             where TLookup : LookupBase<TEntity>
             where TEntity : class, IDomainEntity<TEntity>;
 
 
         /// <summary>
-        /// Authorizes a lookup request: the requester must be a use case that declares the lookup
-        /// (<see cref="UseCaseAttribute.LookupTypes"/>), and the scope's identity must be allowed to invoke it.
+        /// Checks a lookup request: the requester must be a use case that declares the lookup
+        /// (<see cref="UseCaseAttribute.LookupTypes"/>). Reflection only: the identity is authorized for the use case
+        /// where the lookups are fetched (the local run, i.e. on the server in a remote deployment).
         /// </summary>
         /// <param name="requesterType">the type of the use case requesting the lookup</param>
-        /// <exception cref="NotAuthenticatedException">not logged in, or the session has ended</exception>
-        /// <exception cref="NotAuthorizedException">the identity may not invoke the requesting use case</exception>
-        private async Task AuthorizeAsync<TLookup>(Type requesterType, CancellationToken ct)
+        /// <exception cref="ArgumentException">the requester is no use case, or does not declare the lookup</exception>
+        private static void CheckRequester<TLookup>(Type requesterType)
         {
             if (!typeof(IAuthorizedUseCase).IsAssignableFrom(requesterType))
                 throw new ArgumentException($"Only use cases that implement IAuthorizedUseCase " +
@@ -149,10 +158,6 @@ namespace A5Soft.CARMA.Application
             if (null == attribute.LookupTypes || Array.IndexOf(attribute.LookupTypes, typeof(TLookup)) < 0)
                 throw new ArgumentException($"Use case {requesterType.FullName} " +
                     $"does not require a lookup of type {typeof(TLookup).FullName}.");
-
-            var authorizer = AuthorizationProvider.GetAuthorizer(requesterType);
-            await _authenticationStateProvider.AuthorizeAsync(authorizer, ct)
-                .ConfigureAwait(false);
         }
     }
 }

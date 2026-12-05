@@ -6,19 +6,39 @@ namespace A5Soft.CARMA.Domain
     /// <summary>
     /// A base class for lookups (implements equality overloads).
     /// </summary>
-    /// <remarks>The LookupBase implementation is fully compatible with HashSet and Dictionary out of the box.</remarks>
+    /// <remarks>
+    /// <para>A lookup holds only its referenced entity's own data, which usually means its own table (on rare
+    /// occasions more tables, but only those that belong to the entity): never a fact joined from other entities'
+    /// tables (e.g. IsUsed, which a domain entity or a query result may hold). It has no calculated properties: every
+    /// property has a protected setter, filled from the database; helper methods (and non-public helper properties)
+    /// are fine. A lookup may be of a child entity (e.g. the tax rates of the settings); it may hold the lookups of its
+    /// entity's child entities, but refers to any other entity by its identity.</para>
+    /// <para>A lookup list is the same for every use case that requests it: the client keeps one list per lookup type
+    /// for the scope, whichever use case fetched it. A list that depends on the requester is another lookup type; one
+    /// that depends on the identity or the tenant is filtered by the lookup service's DoFetchAsync (the cache is
+    /// cleared when the identity changes).</para>
+    /// <para>The repository fills a lookup through a derived class of its own, which sets the protected setters and
+    /// adds no public members; a local deployment returns that instance as it is. So a lookup is not sealed and has
+    /// a protected parameterless constructor, and no public constructor: nothing else builds one from raw values. It
+    /// crosses the data portal through its private serialization constructor
+    /// (<see cref="SerializationConstructorAttribute"/>), with a parameter for each property.</para>
+    /// <para>A lookup never derives from another concrete lookup (only the repository's derived class does): a variant
+    /// shares an abstract base with it.</para>
+    /// <para>Lookups compare by the identity of the entity referenced: two lookups of different types referencing
+    /// the same entity are equal (and collide in a HashSet).</para>
+    /// <para>The LookupBase implementation is fully compatible with HashSet and Dictionary out of the box.</para>
+    /// </remarks>
     public abstract class LookupBase<T> : ILookup<T>, IEquatable<LookupBase<T>>
     {
-        /// <summary>
-        /// An id (primary key) of the referenced entity.
-        /// </summary>
-        protected DomainEntityIdentity<T> _id;
+        /// <summary>For the repository's derived class.</summary>
+        protected LookupBase() { }
 
 
         /// <summary>
-        /// An id of the referenced entity.
+        /// An id (primary key) of the referenced entity: set by the repository's derived class, and by the
+        /// serialization constructor.
         /// </summary>
-        public DomainEntityIdentity<T> Id => _id;
+        public DomainEntityIdentity<T> Id { get; protected set; }
 
 
         #region Equality Operations
@@ -60,7 +80,7 @@ namespace A5Soft.CARMA.Domain
         /// <param name="lookup">The <see cref="LookupBase{T}"/> object to be converted.</param>
         public static implicit operator DomainEntityIdentity<T>(LookupBase<T> lookup)
         {
-            return lookup?._id;
+            return lookup?.Id;
         }
 
         #endregion
@@ -71,14 +91,17 @@ namespace A5Soft.CARMA.Domain
         Type IDomainEntityReference.DomainEntityType => typeof(T);
 
         /// <inheritdoc cref="IDomainEntityReference.DomainEntityType"/>
-        string IDomainEntityReference.DomainEntityKey => _id?.Key ?? string.Empty;
+        string IDomainEntityReference.DomainEntityKey => Id?.Key ?? string.Empty;
 
         #endregion
 
         #region ISearchable Implementation
 
         /// <summary>
-        /// Gets a value indicating whether the lookup matches the search string.
+        /// Gets whether the lookup matches a search string (client side search): the implementation decides what is
+        /// searched and how, usually <c>searchString.IsFoundInAny(Name, Code)</c>
+        /// (<see cref="Extensions.IsFoundInAny"/>, where an empty search matches everything).
+        /// Never throws: an empty or white space search matches everything, a null value matches nothing.
         /// </summary>
         /// <param name="searchString">a search string to compare to</param>
         /// <returns>a value indicating whether the lookup matches the search string</returns>
@@ -112,11 +135,11 @@ namespace A5Soft.CARMA.Domain
             if (ReferenceEquals(other, null)) return false;
             if (ReferenceEquals(this, other)) return true;
 
-            if (ReferenceEquals(_id, null)) return ReferenceEquals(other._id, null);
+            if (ReferenceEquals(Id, null)) return ReferenceEquals(other.Id, null);
 
             // Delegate to DomainEntityIdentity's optimized equality
             // This uses cached hash code for fast rejection
-            return _id == other._id;
+            return Id == other.Id;
         }
 
         /// <summary>
@@ -128,7 +151,7 @@ namespace A5Soft.CARMA.Domain
         {
             // Use DomainEntityIdentity's cached hash code directly
             // No string allocation or computation needed
-            return _id?.GetHashCode() ?? 0;
+            return Id?.GetHashCode() ?? 0;
         }
 
         #endregion

@@ -16,12 +16,16 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
     /// their constructor marked with <see cref="SerializationConstructorAttribute"/>.
     /// </summary>
     /// <remarks>
-    /// <para>A serialization constructor may be private. Each of its parameters is matched,
+    /// <para>A serialization constructor is private. Each of its parameters is matched,
     /// ignoring case, to a serialized property of the same name and type; a parameter without
     /// one is reported when the type is first used, rather than silently left at its default.</para>
-    /// <para>A <see cref="QueryResultBase"/> has <see cref="QueryResultBase.CalculateSubtotals"/>
-    /// invoked once it has been deserialized, so its derived columns are always consistent with
-    /// the data and the serialization constructor need not take them.</para>
+    /// <para>The other way round, every serialized property that holds a value the serializer cannot
+    /// set (a non-public setter, or a getter-only auto-property) needs a parameter: one without is
+    /// reported when the type is first used, rather than silently lost on the way. A stored
+    /// calculated value of a query result travels as it is; nothing is recalculated after
+    /// deserialization. A getter returning an explicit field is beyond reflection: the
+    /// <see cref="Domain.Conventions.CarmaRules.ReadOnlyShape"/> convention checks it in unit
+    /// tests.</para>
     /// </remarks>
     public class DataPortalContractResolver : DefaultContractResolver
     {
@@ -108,18 +112,48 @@ namespace A5Soft.CARMA.Application.DataPortal.Protocol
                     $"The serialization constructor of {objectType} has parameter(s) " +
                     $"{string.Join(", ", unmatched)} with no serialized property of the same name and type.");
 
+                // a value only the constructor can set would otherwise be lost on the way
+                var lost = contract.Properties
+                    .Where(c => !c.Ignored && c.Readable && !c.Writable && IsStored(objectType, c.UnderlyingName)
+                        && !constructor.GetParameters().Any(p => p.ParameterType == c.PropertyType
+                            && string.Equals(c.PropertyName, p.Name, StringComparison.OrdinalIgnoreCase)))
+                    .Select(c => c.PropertyName)
+                    .ToList();
+
+                if (lost.Count > 0) throw new InvalidOperationException(
+                    $"The serialization constructor of {objectType} has no parameter for the stored propert" +
+                    $"{(lost.Count > 1 ? "ies" : "y")} {string.Join(", ", lost)}: the value would be lost when " +
+                    "deserialized.");
+
                 contract.OverrideCreator = args => constructor.Invoke(args);
                 contract.CreatorParameters.Clear();
                 foreach (var parameter in parameters) contract.CreatorParameters.Add(parameter);
             }
 
-            if (typeof(QueryResultBase).IsAssignableFrom(objectType))
+            return contract;
+        }
+
+        /// <summary>
+        /// Gets whether a property holds a value of its own: it has a non-public setter, or it is a getter-only
+        /// auto-property. A getter without either computes on the spot (or reads a field, which reflection cannot
+        /// tell).
+        /// </summary>
+        internal static bool IsStored(Type type, string propertyName)
+        {
+            for (var current = type; null != current && current != typeof(object); current = current.BaseType)
             {
-                contract.OnDeserializedCallbacks.Add((value, context) =>
-                    ((QueryResultBase)value).CalculateSubtotals());
+                var property = current.GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public
+                    | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                if (null == property) continue;
+
+                var setter = property.GetSetMethod(true);
+                if (null != setter) return !setter.IsPublic;
+
+                return null != current.GetField($"<{propertyName}>k__BackingField",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
             }
 
-            return contract;
+            return false;
         }
 
         /// <summary>

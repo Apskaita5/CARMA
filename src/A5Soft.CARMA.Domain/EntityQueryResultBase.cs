@@ -6,17 +6,15 @@ namespace A5Soft.CARMA.Domain
     /// Base for query results that describes a specific domain entity, e.g. invoice details.
     /// Setters must be protected so the ORM can populate them by inheritance and nothing else can.
     /// </summary>
-    /// <remarks>Query results cross the repository boundary, which may be on another server,
-    /// so every concrete result needs the private all-properties serialization constructor
-    /// (see <see cref="SerializationConstructorAttribute"/>).</remarks>
+    /// <remarks>A result follows the rules of <see cref="QueryResultBase"/>.</remarks>
     [Serializable]
     public abstract class EntityQueryResultBase<T> : QueryResultBase
         where T : class
     {
-        /// <summary>For the ORM at DAL level.</summary>
+        /// <summary>For the repository's derived class.</summary>
         protected EntityQueryResultBase() { }
 
-        /// <summary>For serialization.</summary>
+        /// <summary>For the serialization constructor.</summary>
         protected EntityQueryResultBase(DomainEntityIdentity<T> id)
         {
             Id = id;

@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 
 namespace A5Soft.CARMA.Domain
 {
@@ -21,15 +23,24 @@ namespace A5Soft.CARMA.Domain
         /// <typeparam name="TLookup">The lookup type (must derive from LookupBase&lt;T&gt;)</typeparam>
         /// <param name="lookups">The lookup instances to cache</param>
         /// <returns>A LookupCache instance by ILookupCache interface</returns>
-        /// <exception cref="InvalidOperationException">If TLookup doesn't derive from LookupBase&lt;T&gt;</exception>
+        /// <exception cref="InvalidOperationException">If TLookup doesn't derive from LookupBase&lt;T&gt;, or a lookup
+        /// is null, has no id or has a duplicate id (thrown by the cache itself)</exception>
+        /// <exception cref="ArgumentNullException">the lookups are null</exception>
         public static ILookupCache<TLookup> Create<TLookup>(IEnumerable<TLookup> lookups)
             where TLookup : class
         {
             var cacheType = GetCacheType<TLookup>();
 
-            var cache = Activator.CreateInstance(cacheType, new object[] { lookups });
-
-            return (ILookupCache<TLookup>)cache;
+            try
+            {
+                return (ILookupCache<TLookup>)Activator.CreateInstance(cacheType, new object[] { lookups });
+            }
+            catch (TargetInvocationException ex) when (null != ex.InnerException)
+            {
+                // the cache's own exception (e.g. a duplicate id), not reflection's wrapper
+                ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
         }
 
         /// <summary>

@@ -1,4 +1,5 @@
 ﻿using A5Soft.CARMA.Application.Authorization.Identity;
+using A5Soft.CARMA.Application.Caching;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Metadata;
 using System;
@@ -35,20 +36,24 @@ namespace A5Soft.CARMA.Application.UseCases.Entities
         }
 
         /// <summary>
-        /// Drops what the change has made stale from the scope's client cache, after it has succeeded: by default the
-        /// lookups of the entity. Override to drop more, e.g. a cached query result
-        /// (<c>Context.ClientCache.Invalidate(typeof(TResult))</c>).
+        /// Drops what the change may have made stale from the scope's client cache, once the call has ended, whether it
+        /// succeeded or not (a call that failed on the way back may have been committed): by default the lookups of the
+        /// entity and of its child entities (<see cref="ClientCacheExtensions.InvalidateEntityWithChildren"/>).
+        /// Override to drop more, calling the base.
         /// </summary>
-        protected virtual void InvalidateClientCache() => Context.ClientCache.InvalidateEntity(typeof(TEntity));
+        protected virtual void InvalidateClientCache() => Context.ClientCache.InvalidateEntityWithChildren(typeof(TEntity));
 
         private async Task<TEntity> UpdateCoreAsync(TEntity entity)
         {
-            var result = await RunAsync(dp => dp.FetchAsync<TEntity, TEntity>(GetType(), entity),
-                () => UpdateLocallyAsync(entity), entity, nameof(UpdateAsync)).ConfigureAwait(false);
-
-            InvalidateClientCache();
-
-            return result;
+            try
+            {
+                return await RunAsync(dp => dp.FetchAsync<TEntity, TEntity>(GetType(), entity),
+                    () => UpdateLocallyAsync(entity), entity, nameof(UpdateAsync)).ConfigureAwait(false);
+            }
+            finally
+            {
+                InvalidateClientCache();
+            }
         }
 
         /// <summary>

@@ -14,6 +14,7 @@ using A5Soft.CARMA.Domain.Metadata;
 using A5Soft.CARMA.Domain.Reflection;
 using A5Soft.CARMA.Domain.Rules;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace A5Soft.CARMA.Application.Conventions.Rules
 {
@@ -59,8 +60,6 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
         /// </summary>
         private sealed class RoundTrip
         {
-            private const BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            private const int MaxDepth = 6;
             // the types named on the wire (System.Type values): none, a DTO holds no Type
             private static readonly IReadOnlyDictionary<string, Type> NoTypes = new Dictionary<string, Type>();
 
@@ -70,7 +69,7 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
             private readonly JsonSerializerSettings _settings;
             private readonly Type _type;
             private readonly Type _dto;
-            private int _counter;
+            private readonly SampleValues _values;
 
 
             public RoundTrip(DtoRoundTripRule rule, ApplicationConventionContext context, SampleContext domainContext,
@@ -81,6 +80,7 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
                 _domainContext = domainContext;
                 _settings = settings;
                 _type = type;
+                _values = new SampleValues(context.Options.Samples, domainContext);
                 _dto = dto;
             }
 
@@ -91,9 +91,9 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
                 object rebuilt;
                 try
                 {
-                    original = CreateDomainObject(_type, 0);
+                    original = _values.CreateDomainObject(_type, 0);
                     // a stored root: its identity travels too
-                    if (original is IPersisted) MarkOld(original, "root" + Next());
+                    if (original is IPersisted) _values.MarkOld(original, "root" + _values.Next());
 
                     var dto = ToDto(original);
                     var received = SendUpstream(dto);
@@ -129,7 +129,7 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
                 object back;
                 try
                 {
-                    sample = CreateDto(_dto, 0);
+                    sample = _values.CreateDto(_dto, 0);
                     var entity = ((IDomainObjectDto)sample).ToEntity(_domainContext);
                     back = ToDto(entity);
                 }
@@ -146,7 +146,7 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
                     return;
                 }
 
-                foreach (var property in GetDtoProperties(_dto))
+                foreach (var property in SampleValues.GetDtoProperties(_dto))
                 {
                     var sent = property.GetValue(sample);
                     var got = property.GetValue(back);
@@ -159,238 +159,11 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
                 }
             }
 
-            #region Samples of domain objects
-
-            private object CreateDomainObject(Type type, int depth)
-            {
-                if (depth > MaxDepth) throw new CannotSampleException($"{type.Name} nests too deep");
-
-                if (!_context.Options.Samples.TryCreate(type, _domainContext, out var result))
-                {
-                    var constructor = type.GetConstructors(AnyInstance)
-                        .Where(c =>
-                        {
-                            var parameters = c.GetParameters();
-                            return parameters.Length > 0 && parameters[0].ParameterType == typeof(IDomainContext)
-                                && parameters.Skip(1).All(p => p.IsOptional);
-                        })
-                        .OrderBy(c => c.GetParameters().Length)
-                        .FirstOrDefault();
-                    if (null == constructor) throw new CannotSampleException($"no sample of {type.Name} can be " +
-                        "created (it has no constructor taking an IDomainContext only): give a sample factory " +
-                        "(ConventionOptions.Samples), or excuse the type");
-
-                    var arguments = constructor.GetParameters().Select(p => Type.Missing).ToArray();
-                    arguments[0] = _domainContext;
-                    result = constructor.Invoke(BindingFlags.OptionalParamBinding, null, arguments, null);
-                }
-
-                Fill(result, depth);
-                return result;
-            }
-
-            private void Fill(object domainObject, int depth)
-            {
-                var type = domainObject.GetType();
-                foreach (var field in type.GetStoredFields())
-                {
-                    var current = field.GetValue(domainObject);
-
-                    if (field.FieldType.IsChildList())
-                    {
-                        var list = current ?? CreateList(field.FieldType, domainObject, field);
-                        FillList(list, depth);
-                        if (null == current) field.SetValue(domainObject, list);
-                    }
-                    else if (field.FieldType.IsDomainObject())
-                    {
-                        if (null == current) field.SetValue(domainObject, CreateDomainObject(field.FieldType, depth + 1));
-                        else Fill(current, depth + 1);
-                    }
-                    else
-                    {
-                        field.SetValue(domainObject, CreateValue(field.FieldType, field.Name, depth + 1));
-                    }
-                }
-
-                Invoke(domainObject, "RegisterCurrentChildValues");
-            }
-
-            private object CreateList(Type listType, object parent, FieldInfo field)
-            {
-                var withParent = listType.GetConstructor(AnyInstance, null,
-                    new[] { typeof(IDomainObject), typeof(string), typeof(IDomainContext) }, null);
-                if (null != withParent) return withParent.Invoke(new[] { parent, (object)field.Name, _domainContext });
-
-                var plain = listType.GetConstructor(AnyInstance, null, new[] { typeof(IDomainContext) }, null);
-                if (null != plain) return plain.Invoke(new object[] { _domainContext });
-
-                throw new CannotSampleException($"child list {field.Name} is null, and no {listType.Name} can be " +
-                    "created: create it in the constructor, or give a sample factory (ConventionOptions.Samples)");
-            }
-
-            // one live child (new) and, for entities, one deleted (stored) child
-            private void FillList(object list, int depth)
-            {
-                var childType = list.GetType().GetChildListItemType();
-                ((IList)list).Add(CreateDomainObject(childType, depth + 1));
-
-                if (!typeof(IPersisted).IsAssignableFrom(childType)) return;
-
-                var deleted = CreateDomainObject(childType, depth + 1);
-                MarkOld(deleted, "deleted" + Next());
-                var restore = list.GetType().GetMethod(nameof(DomainBindingList<ITrackState>.RestoreDeleted));
-                var array = Array.CreateInstance(childType, 1);
-                array.SetValue(deleted, 0);
-                restore?.Invoke(list, new object[] { array });
-            }
-
-            private void MarkOld(object entity, string key)
-            {
-                var argument = entity.GetType().GetDomainEntityArgument();
-                if (null == argument) return;
-
-                var entityType = typeof(DomainEntity<>).MakeGenericType(argument);
-                var identityType = typeof(DomainEntityIdentity<>).MakeGenericType(argument);
-                var identity = Activator.CreateInstance(identityType, key);
-                var markOld = entityType.GetMethod("MarkOld", AnyInstance, null, new[] { identityType }, null);
-                markOld?.Invoke(entity, new[] { identity });
-            }
-
-            #endregion
-
-            #region Samples of values
-
-            private object CreateValue(Type type, string name, int depth, string where = null)
-            {
-                if (depth > MaxDepth) throw new CannotSampleException($"{type.Name} nests too deep");
-                if (_context.Options.Samples.TryCreate(type, _domainContext, out var sample)) return sample;
-
-                var n = Next();
-                var underlying = Nullable.GetUnderlyingType(type);
-                if (null != underlying) return CreateValue(underlying, name, depth, where);
-
-                if (type == typeof(string)) return $"s_{Clean(name)}_{n}";
-                if (type == typeof(bool)) return true;
-                if (type == typeof(char)) return (char)('a' + n % 26);
-                if (type == typeof(decimal)) return n + 0.25m;
-                if (type == typeof(double)) return n + 0.5d;
-                if (type == typeof(float)) return n + 0.5f;
-                if (type.IsPrimitive) return Convert.ChangeType(n % 100 + 1, type);
-                if (type == typeof(DateTime)) return new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc).AddDays(n);
-                if (type == typeof(DateTimeOffset))
-                    return new DateTimeOffset(2001, 2, 3, 4, 5, 6, TimeSpan.Zero).AddDays(n);
-                if (type == typeof(TimeSpan)) return TimeSpan.FromMinutes(n);
-                if (type == typeof(Guid)) return new Guid(n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
-                if (type.IsEnum)
-                {
-                    var info = type.GetEnumInfo();
-                    return info.Values.FirstOrDefault(v => info.ToRaw(v) != 0) ?? info.Values.FirstOrDefault()
-                        ?? throw new CannotSampleException($"enum {type.Name} has no values");
-                }
-                if (type == typeof(byte[])) return new byte[] { 1, 2, (byte)(n % 256) };
-                if (type == typeof(Uri)) return new Uri($"https://example.com/s_{Clean(name)}_{n}");
-                if (type == typeof(FileContent)) return new FileContent(new MemoryStream(new byte[] { 3, 4, (byte)(n % 256) }),
-                    "text/plain", $"s_{Clean(name)}_{n}.txt");
-                if (typeof(Stream).IsAssignableFrom(type) && type.IsAssignableFrom(typeof(MemoryStream)))
-                    return new MemoryStream(new byte[] { 5, 6, (byte)(n % 256) });
-                if (type.IsGenericTypeOf(typeof(DomainEntityIdentity<>)))
-                    return Activator.CreateInstance(type, $"id_{Clean(name)}_{n}");
-                if (type.IsDto()) return CreateDto(type, depth + 1);
-                if (type.IsDomainObject()) return CreateDomainObject(type, depth + 1);
-
-                if (type.IsArray && type.GetArrayRank() == 1)
-                {
-                    var array = Array.CreateInstance(type.GetElementType(), 1);
-                    array.SetValue(CreateValue(type.GetElementType(), name, depth + 1), 0);
-                    return array;
-                }
-
-                var collection = CreateCollection(type, name, depth);
-                if (null != collection) return collection;
-
-                return CreateObject(type, name, depth, where ?? $"field {name}");
-            }
-
-            private object CreateCollection(Type type, string name, int depth)
-            {
-                var element = type.GetCollectionElementType();
-                if (null == element) return null;
-
-                var listType = type.IsInterface || type.IsAbstract ? typeof(List<>).MakeGenericType(element) : type;
-                if (!type.IsAssignableFrom(listType) || null == listType.GetConstructor(Type.EmptyTypes)) return null;
-
-                var result = Activator.CreateInstance(listType);
-                var add = listType.GetMethod("Add", new[] { element });
-                if (null == add) return null;
-                add.Invoke(result, new[] { CreateValue(element, name, depth + 1) });
-                return result;
-            }
-
-            // a class or struct: its [SerializationConstructor], else its only public constructor (each argument a
-            // sample), else a public parameterless one with every public settable property set
-            private object CreateObject(Type type, string name, int depth, string where)
-            {
-                if (type.IsInterface || type.IsAbstract)
-                    throw new CannotSampleException($"no sample of {type.Name} ({where}) can be created: it is " +
-                        "an interface or abstract");
-
-                var constructors = type.GetConstructors(AnyInstance);
-                var chosen = constructors.FirstOrDefault(c => c.IsDefined(typeof(SerializationConstructorAttribute), false))
-                    ?? (type.GetConstructors().Length == 1 && type.GetConstructors()[0].GetParameters().Length > 0
-                        ? type.GetConstructors()[0] : null);
-
-                try
-                {
-                    if (null != chosen) return chosen.Invoke(chosen.GetParameters()
-                        .Select(p => CreateValue(p.ParameterType, p.Name, depth + 1,
-                            $"parameter {p.Name} of the constructor of {type.Name}, for {where}")).ToArray());
-
-                    var plain = type.GetConstructor(Type.EmptyTypes);
-                    if (null == plain && !type.IsValueType) throw new CannotSampleException(
-                        $"no sample of {type.Name} ({where}) can be created: it has no usable constructor");
-
-                    var result = null == plain ? Activator.CreateInstance(type) : plain.Invoke(null);
-                    foreach (var property in type.GetProperties().Where(p => p.CanWrite && null != p.GetSetMethod()
-                        && p.GetIndexParameters().Length < 1))
-                        property.SetValue(result, CreateValue(property.PropertyType, property.Name, depth + 1,
-                            $"property {property.Name} of {type.Name}, for {where}"));
-                    return result;
-                }
-                catch (TargetInvocationException ex)
-                {
-                    throw new CannotSampleException($"no sample of {type.Name} ({where}) can be created: its " +
-                        $"constructor threw {ex.InnerException?.GetType().Name}: {ex.InnerException?.Message}");
-                }
-            }
-
-            // a DTO: every public settable property set; a DTO of an entity describes a stored one (an identity, no
-            // preset identity)
-            private object CreateDto(Type type, int depth)
-            {
-                if (depth > MaxDepth) throw new CannotSampleException($"{type.Name} nests too deep");
-                if (_context.Options.Samples.TryCreate(type, _domainContext, out var sample)) return sample;
-
-                var constructor = type.GetConstructor(Type.EmptyTypes) ?? throw new CannotSampleException(
-                    $"no sample of DTO {type.Name} can be created: it has no public parameterless constructor");
-                var result = constructor.Invoke(null);
-
-                foreach (var property in GetDtoProperties(type))
-                {
-                    if (property.Name == nameof(IDomainEntityDto<object>.PresetId)
-                        && property.PropertyType.IsGenericTypeOf(typeof(DomainEntityIdentity<>))) continue;
-                    property.SetValue(result, CreateValue(property.PropertyType, property.Name, depth + 1));
-                }
-                return result;
-            }
-
-            #endregion
-
             #region Comparison
 
             private void CompareObjects(object expected, object actual, string path, int depth)
             {
-                if (depth > MaxDepth) return;
+                if (depth > SampleValues.MaxDepth) return;
 
                 // an entity's identity (and so whether it is stored)
                 if (expected is IPersisted persisted && actual is IPersisted rebuilt)
@@ -478,8 +251,6 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
             public void Warn(string message)
                 => _context.Report(_rule, _type, null, string.Empty, message, ConventionSeverity.Warning);
 
-            private int Next() => ++_counter;
-
             private string DtoName => _dto.IsNested ? $"{_dto.DeclaringType?.Name}.{_dto.Name}" : _dto.Name;
 
             // as written in a request: a file becomes a reference, its content travels apart
@@ -553,9 +324,6 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
             private static string Shorten(string value)
                 => null == value ? "null" : value.Length > 60 ? value.Substring(0, 57) + "..." : value;
 
-            private static string Clean(string name) => new string((name ?? string.Empty)
-                .Where(char.IsLetterOrDigit).ToArray());
-
             private object ToDto(object domainObject)
             {
                 var method = domainObject.GetType().GetMethod("ToDto", BindingFlags.Instance | BindingFlags.Public,
@@ -564,22 +332,6 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
                 return method.Invoke(domainObject, null);
             }
 
-            private static void Invoke(object target, string name)
-            {
-                for (var type = target.GetType(); null != type; type = type.BaseType)
-                {
-                    var method = type.GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic
-                        | BindingFlags.Public | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
-                    if (null == method) continue;
-                    method.Invoke(target, null);
-                    return;
-                }
-            }
-
-            private static IEnumerable<PropertyInfo> GetDtoProperties(Type dto)
-                => dto.GetProperties(BindingFlags.Instance | BindingFlags.Public)
-                    .Where(p => p.CanRead && p.CanWrite && null != p.GetSetMethod() && p.GetIndexParameters().Length < 1);
-
             private static IList<object> GetDeleted(object list)
                 => ((IEnumerable)list.GetType().GetProperty(nameof(DomainBindingList<ITrackState>.DeletedList))
                     ?.GetValue(list) ?? Array.Empty<object>()).Cast<object>().ToList();
@@ -587,68 +339,5 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
             #endregion
         }
 
-        /// <summary>
-        /// No sample of a type can be created.
-        /// </summary>
-        private sealed class CannotSampleException : Exception
-        {
-            private const string FieldRemedy = ": give a sample factory (ConventionOptions.Samples), mark the field " +
-                "[NotStored] if it holds no stored state, or excuse the type";
-
-            public CannotSampleException(string message)
-                : base(message.Contains("(ConventionOptions.Samples)") || message.Contains("nests too deep")
-                    ? message : message + FieldRemedy)
-            { }
-        }
-
-        /// <summary>
-        /// The domain context of the samples: the app's metadata, no validation rules (the samples are not valid data,
-        /// and are never checked).
-        /// </summary>
-        private sealed class SampleContext : IDomainContext, IValidationEngineProvider
-        {
-            public SampleContext(IMetadataProvider metadata)
-            {
-                MetadataProvider = metadata ?? throw new ArgumentNullException(nameof(metadata));
-            }
-
-            public IMetadataProvider MetadataProvider { get; }
-
-            public IValidationEngineProvider ValidationProvider => this;
-
-            public BindingMode BindingMode => BindingMode.WinForms;
-
-            public IValidationEngine GetValidationEngine(Type entityType)
-                => new NoRulesEngine(MetadataProvider.GetEntityMetadata(entityType));
-
-            public IValidationEngine GetValidationEngine<T>() where T : class => GetValidationEngine(typeof(T));
-        }
-
-        private sealed class NoRulesEngine : IValidationEngine
-        {
-            private static readonly IReadOnlyCollection<BrokenRule> None = Array.Empty<BrokenRule>();
-
-            public NoRulesEngine(IEntityMetadata metadata)
-            {
-                EntityMetadata = metadata;
-            }
-
-            public IEntityMetadata EntityMetadata { get; }
-
-            public IReadOnlyCollection<BrokenRule> GetBrokenRules(object instance, string propName) => None;
-
-            public IReadOnlyCollection<BrokenRule> GetBrokenRules(object instance, string propName,
-                bool includeDependentProps) => None;
-
-            public IReadOnlyCollection<BrokenRule> GetBrokenRules(object instance) => None;
-
-            public IReadOnlyCollection<BrokenRule> GetAllBrokenRules(object instance) => None;
-
-            public HashSet<string> GetDependentPropertyNames(string propName) => new HashSet<string>();
-
-            public IPropertyConstraints GetPropertyConstraints(string propName) => null;
-
-            public IPropertyConstraints GetPropertyConstraints(object instance, string propName) => null;
-        }
     }
 }

@@ -31,10 +31,13 @@ namespace A5Soft.CARMA.Domain
         #region Constructors
 
         /// <summary>
-        /// Creates a parent instance of the object.
+        /// Creates a list without a parent: a working collection only (e.g. within a use case or a test).
         /// </summary>
         /// <param name="context">an app execution context, for the children the list creates
         /// (<see cref="ChildFactory"/>)</param>
+        /// <remarks>A list is never domain data on its own: it has no DTO, and no use case or repository fetches or
+        /// saves one. A list that is domain data lives in a parent object, in a child field, and is created with its
+        /// parent (<see cref="DomainBindingList{TChild}(IDomainObject, string, IDomainContext)"/>).</remarks>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public DomainBindingList(IDomainContext context)

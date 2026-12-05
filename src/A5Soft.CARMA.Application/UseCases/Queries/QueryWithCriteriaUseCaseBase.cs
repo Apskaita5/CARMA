@@ -35,7 +35,8 @@ namespace A5Soft.CARMA.Application.UseCases.Queries
             if (null == criteria) throw new ArgumentNullException(nameof(criteria));
 
             return RunReadOnlyAsync((dp, ct) => dp.FetchAsync<TCriteria, TResult>(GetType(), criteria, ct),
-                ct => DoQueryAsync(criteria, ct), cancellationToken, criteria);
+                async ct => QueryResultChecks.CheckSingle(await DoQueryAsync(criteria, ct).ConfigureAwait(false),
+                    GetType()), cancellationToken, criteria);
         }
 
         /// <summary>
@@ -45,7 +46,8 @@ namespace A5Soft.CARMA.Application.UseCases.Queries
 
 
         /// <summary>
-        /// Runs the query.
+        /// Runs the query. Never returns null: throws the app's business exception when the data is not found (the base
+        /// refuses null with an InvalidOperationException).
         /// </summary>
         /// <param name="criteria">the criteria, as received: an app merges them into a trusted instance</param>
         /// <param name="cancellationToken">a token to cancel the query</param>

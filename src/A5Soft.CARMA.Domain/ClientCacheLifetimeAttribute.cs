@@ -4,12 +4,15 @@ using System.Reflection;
 namespace A5Soft.CARMA.Domain
 {
     /// <summary>
-    /// Sets how long the client keeps a lookup or a query result in its cache: on a lookup type, instead of the
-    /// default 10 minutes; on a query result type (or the item type of a list query), to have it cached at all.
+    /// Sets how long the client keeps a lookup or a singleton lookup (<see cref="SingletonLookupBase{TSingleton}"/>) in
+    /// its cache, instead of the cache's default (10 minutes).
     /// </summary>
     /// <remarks>
-    /// <para>Only results fetched from a remote server are cached, and only those of queries without criteria. The
-    /// cached instance is shared: never change it.</para>
+    /// <para>Only lookups and singleton lookups are cached, and only those fetched from a remote server; no other
+    /// query result is, so the attribute means nothing on one (see <see cref="Conventions.CarmaRules.ClientCaching"/>).
+    /// A cached instance is shared: never change it.</para>
+    /// <para>A cached value is dropped when its entity is created, updated or deleted (a singleton lookup: when its
+    /// singleton is updated) by a use case of the same scope; a change made elsewhere shows once it expires.</para>
     /// <para>Zero minutes turns caching off for the type, e.g. for a lookup that must always be current.</para>
     /// </remarks>
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = true)]
@@ -38,7 +41,7 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Gets the lifetime a type sets.
         /// </summary>
-        /// <param name="type">a lookup or query result type</param>
+        /// <param name="type">a lookup or singleton lookup type</param>
         /// <returns>the lifetime; null if the type does not set one</returns>
         public static TimeSpan? GetLifetime(Type type)
             => type?.GetCustomAttribute<ClientCacheLifetimeAttribute>(true)?.Lifetime;

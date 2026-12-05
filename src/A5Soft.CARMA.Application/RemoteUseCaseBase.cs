@@ -121,7 +121,8 @@ namespace A5Soft.CARMA.Application
         /// <summary>
         /// Runs a remote method that does not change state, keeping its result in the scope's client cache
         /// (<see cref="IApplicationContext.ClientCache"/>): the data portal is called only if the cache holds no
-        /// current value for the key. A local run is never cached. Otherwise as
+        /// current value for the key. A local run is never cached. A cached value is served without asking the server,
+        /// so without authorizing again (see <see cref="Caching.IClientCache"/>). Otherwise as
         /// <see cref="RunReadOnlyAsync{TResult}"/>.
         /// </summary>
         /// <typeparam name="TResult">the type of the result</typeparam>
@@ -149,9 +150,11 @@ namespace A5Soft.CARMA.Application
             {
                 if (Context.ClientCache.TryGet(cacheKey, out TResult cached)) return cached;
 
+                // a value fetched while the cache changed (dropped, another identity) is returned, not kept
+                var version = Context.ClientCache.Version;
                 var result = await remote(dp, ct).ConfigureAwait(false);
 
-                Context.ClientCache.Set(cacheKey, result, lifetime, entityType);
+                Context.ClientCache.Set(cacheKey, result, lifetime, version, entityType);
 
                 return result;
             }, local, cancellationToken, loggedArgument, method);

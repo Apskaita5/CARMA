@@ -71,6 +71,10 @@ namespace A5Soft.CARMA.Application
         /// Fetches a lookup list for this use case through the context's <see cref="ILookupService"/>. The use
         /// case's interface must list the lookup in its <see cref="UseCaseAttribute.LookupTypes"/>.
         /// </summary>
+        /// <remarks>The only way a use case fetches a lookup: a direct call to the lookup service is not seen by the
+        /// <see cref="Domain.Conventions.CarmaRules.LookupDeclared"/> convention, which checks the list against these
+        /// calls. Fetch with concrete type arguments where you can: a call through a generic helper is not checked
+        /// either.</remarks>
         /// <typeparam name="TLookup">the type of the lookup</typeparam>
         /// <typeparam name="TEntity">the type of the entity the lookup refers to</typeparam>
         /// <param name="cancellationToken">a token to cancel the fetch</param>

@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 
+// the application's convention rules read IL too (e.g. Carma.LookupDeclared)
+[assembly: InternalsVisibleTo("A5Soft.CARMA.Application")]
 namespace A5Soft.CARMA.Domain.Conventions.Rules
 {
     /// <summary>

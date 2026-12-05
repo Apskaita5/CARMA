@@ -134,6 +134,8 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// <c>…Repository</c> that is not marked is a warning: its shape is not checked.</para>
         /// <para><b>Runs:</b> unit tests (all) and startup (the signatures, without the walk); an error, the unmarked
         /// repository a warning.</para>
+        /// <para>Documented only: a repository returns a lookup or a query result built through a derived class of its
+        /// own, which sets the protected setters (see <see cref="ReadOnlyShape"/>).</para>
         /// <para><b>Fix:</b> take and return the entity's DTO, a POCO or primitives; materialize queries; mark the
         /// repository.</para>
         /// <para><b>Excuse:</b> on the method or the repository interface.</para>
@@ -164,13 +166,46 @@ namespace A5Soft.CARMA.Domain.Conventions
         public const string EntityToString = "Carma.EntityToString";
 
         /// <summary>
-        /// <para><b>Checks:</b> a query result item (a row) has no public setter: a row is replaced by a new one, never
-        /// changed in place.</para>
-        /// <para><b>Runs:</b> unit tests and startup; an error.</para>
-        /// <para><b>Fix:</b> make the setter protected (the ORM sets it by inheritance), or private.</para>
-        /// <para><b>Excuse:</b> on the property, or on the row type (all its properties).</para>
+        /// <para><b>Checks:</b> client caching is used where it works. [ClientCacheLifetime] is on a lookup or a
+        /// singleton lookup (<see cref="SingletonLookupBase{TSingleton}"/>) only: no other query result is cached, so on
+        /// one it means nothing. A singleton lookup is fetched by a <c>SingletonLookupUseCaseBase</c>, never by a query
+        /// use case base (<c>QueryUseCaseBase</c>, <c>QueryWithCriteriaUseCaseBase</c>), which neither caches it nor
+        /// drops it when the singleton changes. Every singleton lookup's domain singleton has an update use case deriving
+        /// from <c>UpdateSingletonUseCaseBase</c>, which drops the cached view when the singleton changes; and every
+        /// cached lookup's entity is created, updated or deleted by a use case deriving from <c>CreateEntityUseCaseBase</c>,
+        /// <c>UpdateEntityUseCaseBase</c>, <c>DeleteEntityUseCaseBase</c> or <c>UpdateSingletonUseCaseBase</c>, itself
+        /// or as a child entity of the entity changed (<see cref="Reflection.DomainTypes.GetChildEntityTypes"/>);
+        /// without one, the cached value is dropped only when it expires (a warning). An override of
+        /// <c>InvalidateClientCache</c> in such a use case calls the base, which drops the entity's values and its
+        /// child entities' (a warning, read from IL). Child entities are found by the declared types of the child
+        /// fields: a lookup over a subclass child is not dropped with its parent (the missing use case warning names
+        /// it).</para>
+        /// <para><b>Runs:</b> unit tests (the use cases are looked for in the assemblies checked); the attribute and the
+        /// query use case an error, the missing update use case and the override without the base call a
+        /// warning.</para>
+        /// <para><b>Fix:</b> remove the attribute, or make the result a singleton lookup fetched by a
+        /// <c>SingletonLookupUseCaseBase</c>; change the entity or the singleton through the use case bases (or drop
+        /// the cached values in your own: <c>Context.ClientCache.InvalidateEntity(typeof(TEntity))</c>); turn caching off
+        /// for a lookup changed elsewhere only (<c>[ClientCacheLifetime(0)]</c>); call <c>base.InvalidateClientCache()</c>
+        /// in an override; drop a subclass child's lookups in the override
+        /// (<c>Context.ClientCache.InvalidateEntity(typeof(CashPayment))</c>).</para>
+        /// <para><b>Excuse:</b> on the type.</para>
         /// </summary>
-        public const string QueryRowImmutable = "Carma.QueryRowImmutable";
+        public const string ClientCaching = "Carma.ClientCaching";
+
+        /// <summary>
+        /// <para><b>Checks</b> (reading IL): every lookup a use case fetches (<c>FetchLookupAsync&lt;TLookup, TEntity&gt;</c>,
+        /// in the use case class, its base classes outside the framework, and their async methods and lambdas) is listed
+        /// in its interface's <c>[UseCase(LookupTypes = ...)]</c>, which the lookup service requires (an error); a listed
+        /// lookup the use case never fetches is a warning. A use case that fetches a lookup of a generic type (e.g. in an
+        /// app-level base class) is not checked: which lookup it is cannot be known. Documented only: a use case fetches
+        /// lookups through <c>FetchLookupAsync</c> only, never by calling the lookup service itself, which the rule
+        /// cannot see.</para>
+        /// <para><b>Runs:</b> unit tests; an error, or a warning.</para>
+        /// <para><b>Fix:</b> list the lookup in the use case interface's [UseCase]; remove a lookup it does not use.</para>
+        /// <para><b>Excuse:</b> on the use case class.</para>
+        /// </summary>
+        public const string LookupDeclared = "Carma.LookupDeclared";
 
         /// <summary>
         /// <para><b>Checks:</b> a scoped or transient service (a use case among them) does not take the ILogger singleton
@@ -255,6 +290,36 @@ namespace A5Soft.CARMA.Domain.Conventions
         public const string ChildFields = "Carma.ChildFields";
 
         /// <summary>
+        /// <para><b>Checks:</b> the shape of lookups and query results (outside the framework). Constructors: not sealed,
+        /// no public constructor, a protected parameterless one (for the repository's derived class) and a private
+        /// [SerializationConstructor]. Members: no public fields, no public setters; a lookup's every property has a
+        /// protected setter (a lookup has no calculated properties). Stored values: every property holding a value of
+        /// its own (a non-public setter, a getter-only auto-property, in unit tests also a getter returning a single
+        /// field, read from IL) has a serialization constructor parameter of the same name and type, or the value is
+        /// lost on the way. The repository's derived class (a type deriving from a concrete lookup or query result,
+        /// with no serialization constructor of its own) declares no public members of its own; any other type deriving
+        /// from a concrete lookup or query result (one that crosses the wire as itself) is an error: a variant shares an
+        /// abstract base with it. Nested lookups: a lookup holds its own entity's data, so a lookup it holds (on its own
+        /// or in a collection) is one of a child entity of its entity (e.g. the rates of a tax); another entity is
+        /// referred to by its identity (query results are allowed). Shared values: the properties of a lookup or a
+        /// singleton lookup, and of the query results either refers to, are immutable values, lookups, query results,
+        /// or read-only collection interfaces or immutable collections of such (<c>IReadOnlyList&lt;T&gt;</c>,
+        /// <c>ImmutableArray&lt;T&gt;</c>, never a List or an array): the client caches and shares them. A non-public
+        /// property is a helper, like a method, and is not checked.</para>
+        /// <para><b>Runs:</b> unit tests and startup (the getters' IL in unit tests only); an error. The data portal
+        /// also refuses a type whose stored property has no serialization constructor parameter, when the type is
+        /// first serialized.</para>
+        /// <para>Documented only: a lookup holds only its entity's own data (usually its own table), never facts joined
+        /// from other entities' tables such as IsUsed; a query result's calculated values are filled by the repository
+        /// (e.g. in <see cref="QueryResultBase.CalculateSubtotals"/>) from the result's own values; a lookup list is the
+        /// same for every use case requesting it (see <see cref="LookupBase{T}"/>); Match never throws.</para>
+        /// <para><b>Fix:</b> as the message tells: a protected setter; a constructor parameter; a read-only collection
+        /// interface; a method instead of a calculated lookup property.</para>
+        /// <para><b>Excuse:</b> on the member or the type.</para>
+        /// </summary>
+        public const string ReadOnlyShape = "Carma.ReadOnlyShape";
+
+        /// <summary>
         /// <para><b>Checks:</b> a domain object is not [Serializable], has no public instance fields and no
         /// auto-properties with a settable (non-private) accessor, which bypass tracking; a concrete one derives from
         /// <c>DomainObject&lt;T&gt;</c> with <c>T</c> the type itself; one with a DTO has a constructor
@@ -309,6 +374,29 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// <para><b>Excuse:</b> on the domain object type.</para>
         /// </summary>
         public const string DtoRoundTrip = "Carma.DtoRoundTrip";
+
+        /// <summary>
+        /// <para><b>Checks</b> (on samples): a lookup or a query result is built correctly by its serialization
+        /// constructor, and comes back from a JSON string as it was sent. A sample is built by the type's private
+        /// [SerializationConstructor], each argument a distinct value (a lookup, a query result or a DTO among them built
+        /// the same way). First, each property of a parameter's name and type must hold the value the parameter was
+        /// given: one the constructor does not assign, or assigns another parameter to, is reported (two bool
+        /// parameters swapped can go unnoticed: a bool has two values only). Then the sample is written as the server
+        /// writes a data portal response and read back as the client reads one; written again, it must give the same
+        /// string, and a property that differs is reported.</para>
+        /// <para>Checks every concrete lookup and query result outside the framework that has its own private
+        /// serialization constructor; a repository's derived class has none and is not checked (it adds no public
+        /// members, see <see cref="ReadOnlyShape"/>, so it writes the same JSON as its base).</para>
+        /// <para><b>Runs:</b> unit tests; an error for a property not set to its parameter, a value that changes or a round
+        /// trip that throws; a warning for a type it cannot test (no sample of a parameter's type, or the constructor
+        /// throws with the samples).</para>
+        /// <para><b>Fix:</b> assign each serialization constructor parameter to the property of its name; give a sample
+        /// factory for a type it cannot create (<see cref="ConventionOptions.Samples"/>), which then builds the whole
+        /// sample (and the constructor is not checked, its arguments being unknown); excuse a type whose constructor
+        /// changes a value on purpose (e.g. rounds it).</para>
+        /// <para><b>Excuse:</b> on the type.</para>
+        /// </summary>
+        public const string ReadOnlyRoundTrip = "Carma.ReadOnlyRoundTrip";
 
         #endregion
 

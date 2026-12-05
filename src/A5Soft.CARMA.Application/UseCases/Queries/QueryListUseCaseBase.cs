@@ -31,11 +31,10 @@ namespace A5Soft.CARMA.Application.UseCases.Queries
         /// <returns>the result</returns>
         public Task<List<TItem>> QueryAsync(CancellationToken cancellationToken = default)
         {
-            // cached on the client only if the item type says so
-            return RunCachedReadOnlyAsync(typeof(List<TItem>),
-                ClientCacheLifetimeAttribute.GetLifetime(typeof(TItem)) ?? TimeSpan.Zero, null,
-                (dp, ct) => dp.FetchAsync<List<TItem>>(GetType(), ct),
-                DoQueryAsync, cancellationToken);
+            // never cached: a cached view of a domain singleton is a singleton lookup (SingletonLookupUseCaseBase)
+            return RunReadOnlyAsync((dp, ct) => dp.FetchAsync<List<TItem>>(GetType(), ct),
+                async ct => QueryResultChecks.CheckList(await DoQueryAsync(ct).ConfigureAwait(false),
+                GetType()), cancellationToken);
         }
 
         /// <summary>
@@ -45,7 +44,8 @@ namespace A5Soft.CARMA.Application.UseCases.Queries
 
 
         /// <summary>
-        /// Runs the query.
+        /// Runs the query. Returns an empty list for none, never null and never a null row (the base refuses either
+        /// with an InvalidOperationException).
         /// </summary>
         /// <param name="cancellationToken">a token to cancel the query</param>
         protected abstract Task<List<TItem>> DoQueryAsync(CancellationToken cancellationToken);

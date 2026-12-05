@@ -17,6 +17,8 @@ namespace A5Soft.CARMA.Domain.Reflection
         private static readonly Assembly FrameworkAssembly = typeof(DomainObject<>).Assembly;
         private static readonly ConcurrentDictionary<Type, Type> LookupEntityTypes =
             new ConcurrentDictionary<Type, Type>();
+        private static readonly ConcurrentDictionary<Type, IReadOnlyList<Type>> ChildEntityTypes =
+            new ConcurrentDictionary<Type, IReadOnlyList<Type>>();
 
 
         /// <summary>
@@ -103,6 +105,20 @@ namespace A5Soft.CARMA.Domain.Reflection
             => null != type && typeof(QueryResultBase).IsAssignableFrom(type);
 
         /// <summary>
+        /// Gets the domain singleton a singleton lookup views: TSingleton of <see cref="SingletonLookupBase{TSingleton}"/>;
+        /// null for any other type.
+        /// </summary>
+        /// <param name="type">the type</param>
+        public static Type GetSingletonLookupSingletonType(this Type type)
+            => type?.FindGenericBase(typeof(SingletonLookupBase<>))?.GetGenericArguments()[0];
+
+        /// <summary>
+        /// Gets whether a type is a singleton lookup (derives from <see cref="SingletonLookupBase{TSingleton}"/>).
+        /// </summary>
+        /// <param name="type">the type</param>
+        public static bool IsSingletonLookup(this Type type) => null != type.GetSingletonLookupSingletonType();
+
+        /// <summary>
         /// Gets whether a type holds domain state: a domain object, a DTO, a lookup or a query result.
         /// </summary>
         /// <param name="type">the type</param>
@@ -145,6 +161,45 @@ namespace A5Soft.CARMA.Domain.Reflection
         public static FieldInfo FindChildField(this Type type, string propertyName)
             => type?.GetFieldsInHierarchy(IsFrameworkType)
                 .FirstOrDefault(f => f.GetCustomAttribute<ChildFieldAttribute>()?.PropertyName == propertyName);
+
+        /// <summary>
+        /// Gets the child entity types of a domain object at any depth: the entities its [ChildField] fields hold (a
+        /// child object, or the items of a child list), their children, and so on, through child objects that are not
+        /// entities too. A change to the object changes them, so the lookups of them depend on it.
+        /// </summary>
+        /// <param name="type">a domain object type (any other type has none)</param>
+        /// <returns>the child entity types, each once; empty for none</returns>
+        /// <remarks>Each type found is the declared type of a child field or of a child list's items only, not its
+        /// subclasses: a lookup over a subclass child (e.g. a cash payment in a list of payments) is not dropped with
+        /// the parent (drop it in the use case's InvalidateClientCache override, or turn its caching off:
+        /// <see cref="ClientCacheLifetimeAttribute"/>).</remarks>
+        public static IReadOnlyList<Type> GetChildEntityTypes(this Type type)
+        {
+            if (null == type) throw new ArgumentNullException(nameof(type));
+
+            return ChildEntityTypes.GetOrAdd(type, t =>
+            {
+                var result = new List<Type>();
+                var visited = new HashSet<Type> { t };
+                var pending = new Queue<Type>();
+                pending.Enqueue(t);
+
+                while (pending.Count > 0)
+                {
+                    foreach (var field in pending.Dequeue().GetFieldsInHierarchy(IsFrameworkType)
+                        .Where(f => f.IsDefined(typeof(ChildFieldAttribute), false)))
+                    {
+                        var child = field.FieldType.GetChildListItemType() ?? field.FieldType;
+                        if (!child.IsDomainObject() || !visited.Add(child)) continue;
+
+                        if (null != child.GetDomainEntityArgument()) result.Add(child);
+                        pending.Enqueue(child);
+                    }
+                }
+
+                return result.AsReadOnly();
+            });
+        }
 
         /// <summary>
         /// Gets whether a type is declared by the framework itself (A5Soft.CARMA.Domain).

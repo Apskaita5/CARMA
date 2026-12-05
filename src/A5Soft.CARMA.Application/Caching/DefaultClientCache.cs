@@ -12,13 +12,15 @@ namespace A5Soft.CARMA.Application.Caching
     /// when the scope's identity changes.
     /// </summary>
     /// <remarks>Thread safe. Two callers missing the same key at once both fetch, and the later one's value stays:
-    /// the values are the same data, so nothing is lost.</remarks>
+    /// the values are the same data, so nothing is lost. A value fetched while anything was dropped is not kept
+    /// (<see cref="IClientCache.Version"/>): at worst one more fetch.</remarks>
     [DefaultServiceImplementation(typeof(IClientCache))]
     public class DefaultClientCache : IClientCache, IDisposable
     {
         private readonly object _lock = new object();
         private readonly Dictionary<Type, Entry> _entries = new Dictionary<Type, Entry>();
         private readonly IDisposable _subscription;
+        private long _version;
 
 
         /// <summary>
@@ -36,6 +38,12 @@ namespace A5Soft.CARMA.Application.Caching
 
         /// <inheritdoc />
         public virtual TimeSpan DefaultLifetime => TimeSpan.FromMinutes(10);
+
+        /// <inheritdoc />
+        public long Version
+        {
+            get { lock (_lock) return _version; }
+        }
 
         /// <summary>
         /// Gets the current time; for tests.
@@ -67,16 +75,20 @@ namespace A5Soft.CARMA.Application.Caching
         }
 
         /// <inheritdoc />
-        public void Set<T>(Type key, T value, TimeSpan lifetime, Type entityType = null)
+        public bool Set<T>(Type key, T value, TimeSpan lifetime, long version, Type entityType = null)
         {
             if (null == key) throw new ArgumentNullException(nameof(key));
-            if (null == value || lifetime <= TimeSpan.Zero) return;
+            if (null == value || lifetime <= TimeSpan.Zero) return false;
 
             var now = UtcNow;
             lock (_lock)
             {
+                // dropped (or the identity changed) while it was fetched: it may be stale, or another identity's
+                if (version != _version) return false;
+
                 RemoveExpired(now);
                 _entries[key] = new Entry(value, now + lifetime, entityType);
+                return true;
             }
         }
 
@@ -85,7 +97,11 @@ namespace A5Soft.CARMA.Application.Caching
         {
             if (null == key) throw new ArgumentNullException(nameof(key));
 
-            lock (_lock) _entries.Remove(key);
+            lock (_lock)
+            {
+                _version++;
+                _entries.Remove(key);
+            }
         }
 
         /// <inheritdoc />
@@ -95,6 +111,7 @@ namespace A5Soft.CARMA.Application.Caching
 
             lock (_lock)
             {
+                _version++;
                 foreach (var key in _entries.Where(e => e.Value.EntityType == entityType)
                     .Select(e => e.Key).ToList())
                     _entries.Remove(key);
@@ -104,7 +121,11 @@ namespace A5Soft.CARMA.Application.Caching
         /// <inheritdoc />
         public void Clear()
         {
-            lock (_lock) _entries.Clear();
+            lock (_lock)
+            {
+                _version++;
+                _entries.Clear();
+            }
         }
 
         /// <summary>

@@ -12,9 +12,10 @@ namespace A5Soft.CARMA.Application
     /// <c>[DefaultServiceImplementation(typeof(ILookupService))]</c>.
     /// </summary>
     /// <remarks>
-    /// <para>A user never calls it directly: use cases call it through
+    /// <para>A user never calls it directly, nor does a use case: use cases call it through
     /// <see cref="AuthorizedUseCaseBase{TAppContext,TIdentity}.FetchLookupAsync{TLookup,TEntity}"/>, which passes
-    /// their own type as the requester. A fetch is allowed if the requester is a use case that lists the lookup
+    /// their own type as the requester (and which the <see cref="Domain.Conventions.CarmaRules.LookupDeclared"/>
+    /// convention checks). A fetch is allowed if the requester is a use case that lists the lookup
     /// in its <see cref="UseCaseAttribute.LookupTypes"/> and the scope's identity may invoke it, so the interface
     /// itself allows anonymous calls.</para>
     /// <para>The lookups are returned as a <see cref="LookupCache{TEntity,TLookup}"/>: read-only (it may be cached and

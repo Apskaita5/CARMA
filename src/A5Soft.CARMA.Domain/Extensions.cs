@@ -26,12 +26,37 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Returns true if the string value is null or empty or consists from whitespaces only.
         /// </summary>
-        /// <param name="value">a string value to evaluate</param> 
+        /// <param name="value">a string value to evaluate</param>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static bool IsNullOrWhiteSpace(this string value)
         {
             return (null == value || string.IsNullOrEmpty(value.Trim()));
+        }
+
+        /// <summary>
+        /// Gets whether a search string is found in any of the values given: the usual body of a lookup's or a query
+        /// row's <c>Match</c>.
+        /// </summary>
+        /// <param name="searchString">the string to search for; null, empty or white space matches anything</param>
+        /// <param name="valuesToSearch">the values to search in (the properties searched); null ones are skipped</param>
+        /// <returns>true if the search string is empty or found in any of the values, otherwise false</returns>
+        /// <remarks>Culture aware and case insensitive, which is what a user typing into a filter box expects; an
+        /// empty search (a cleared filter box) matches everything.</remarks>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static bool IsFoundInAny(this string searchString, params string[] valuesToSearch)
+        {
+            if (searchString.IsNullOrWhiteSpace()) return true;
+            if (null == valuesToSearch || valuesToSearch.Length < 1) return false;
+
+            foreach (var valueToSearch in valuesToSearch)
+            {
+                if (!valueToSearch.IsNullOrWhiteSpace() && valueToSearch.IndexOf(
+                    searchString, StringComparison.CurrentCultureIgnoreCase) > -1) return true;
+            }
+
+            return false;
         }
 
         /// <summary>

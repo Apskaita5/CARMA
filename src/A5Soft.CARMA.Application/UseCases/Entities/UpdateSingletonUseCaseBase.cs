@@ -1,4 +1,5 @@
 ﻿using A5Soft.CARMA.Application.Authorization.Identity;
+using A5Soft.CARMA.Application.Caching;
 using A5Soft.CARMA.Domain.Metadata;
 using System;
 using System.Threading.Tasks;
@@ -34,20 +35,27 @@ namespace A5Soft.CARMA.Application.UseCases.Entities
         }
 
         /// <summary>
-        /// Drops what the change has made stale from the scope's client cache, after it has succeeded: nothing by
-        /// default. Override to drop e.g. a cached query result that shows the singleton
-        /// (<c>Context.ClientCache.Invalidate(typeof(TResult))</c>).
+        /// Drops what the change may have made stale from the scope's client cache, once the call has ended, whether it
+        /// succeeded or not (a call that failed on the way back may have been committed): by default every value that
+        /// depends on the singleton or on its child entities, i.e. its singleton lookups and the lookups of its child
+        /// entities (<see cref="ClientCacheExtensions.InvalidateEntityWithChildren"/>). Override to drop more, calling
+        /// the base.
         /// </summary>
-        protected virtual void InvalidateClientCache() { }
+        protected virtual void InvalidateClientCache() => Context.ClientCache.InvalidateEntityWithChildren(typeof(TSingleton));
 
 
         private async Task<TSingleton> UpdateCoreAsync(TSingleton singleton)
         {
-            var result = await RunAsync(dp => dp.FetchAsync<TSingleton, TSingleton>(GetType(), singleton),
-                () => UpdateLocallyAsync(singleton), singleton, nameof(UpdateAsync)).ConfigureAwait(false);
-
-            InvalidateClientCache();
-            return result;
+            try
+            {
+                return await RunAsync(dp => dp.FetchAsync<TSingleton, TSingleton>(GetType(), singleton),
+                    () => UpdateLocallyAsync(singleton), singleton, nameof(UpdateAsync))
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                InvalidateClientCache();
+            }
         }
 
         /// <summary>

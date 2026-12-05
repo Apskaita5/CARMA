@@ -53,12 +53,13 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// <summary>
         /// Gets the domain layer's built-in rules: <see cref="CarmaRules.DomainMetadata"/>,
         /// <see cref="CarmaRules.NoStaticDomainState"/>, <see cref="CarmaRules.ChildFields"/>,
-        /// <see cref="CarmaRules.DomainObjectShape"/> and <see cref="CarmaRules.TrackedSetters"/>.
+        /// <see cref="CarmaRules.DomainObjectShape"/>, <see cref="CarmaRules.TrackedSetters"/> and
+        /// <see cref="CarmaRules.ReadOnlyShape"/>.
         /// </summary>
         public static IReadOnlyList<IConventionRule> Rules { get; } = new IConventionRule[]
         {
             new DomainMetadataRule(), new NoStaticDomainStateRule(), new ChildFieldsRule(), new DomainObjectShapeRule(),
-            new TrackedSettersRule()
+            new TrackedSettersRule(), new ReadOnlyShapeRule()
         };
 
         /// <summary>
