@@ -13,7 +13,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
     /// <para>Sets the scope's identity (system or user, with the tenant and its plugins) before it resolves the
     /// handler or job, so that they may depend on scoped and tenant scoped services; invokes it; and classifies a
     /// failure: a transient one is retried at the time the work proposes
-    /// (<see cref="IBackgroundWork.GetRetryTime"/>; <see cref="BackgroundRetry.DefaultPolicy"/> for a failure before
+    /// (<see cref="IBackgroundWork.GetRetryDelay"/>; <see cref="BackgroundRetry.DefaultPolicy"/> for a failure before
     /// the work is created, e.g. while fetching the identity), anything else is abandoned and logged as critical.
     /// Each failure is logged once.</para>
     /// <para>One work item per scope: the scope's identity is set once.</para>

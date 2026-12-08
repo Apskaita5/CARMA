@@ -25,7 +25,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
 
             if (IsValidVatId(id.Trim(), country)) return null;
 
-            return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), country);
+            return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), country));
         }
 
         /// <summary>

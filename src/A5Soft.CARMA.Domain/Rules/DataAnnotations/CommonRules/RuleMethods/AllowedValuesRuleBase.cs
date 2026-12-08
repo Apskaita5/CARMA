@@ -36,8 +36,9 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             if (IsCandidateAllowed(context, candidate)) return null;
 
             return new BrokenRule(GetType().FullName, context.PropertyMetadata.Name,
-                GetLocalizedErrorMessageFor(context.PropertyMetadata.GetDisplayName(),
-                    DescribeCandidate(candidate, context.PropertyMetadata)), context.RuleMetadata.Severity);
+                ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                    GetLocalizedErrorMessageFor(context.PropertyMetadata.GetDisplayName(),
+                    DescribeCandidate(candidate, context.PropertyMetadata))), context.RuleMetadata.Severity);
         }
 
 
@@ -67,8 +68,9 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             foreach (var candidate in GetCandidatesOf(value, propertyMetadata))
             {
                 if (!IsAllowed(instance, candidate, propertyMetadata, ruleMetadata))
-                    return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(),
-                        DescribeCandidate(candidate, propertyMetadata));
+                    return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                        GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(),
+                        DescribeCandidate(candidate, propertyMetadata)));
             }
 
             return null;

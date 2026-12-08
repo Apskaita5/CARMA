@@ -23,20 +23,23 @@ namespace A5Soft.CARMA.Application.Authorization.Sessions
         private readonly ConcurrentDictionary<string, Session> _sessions
             = new ConcurrentDictionary<string, Session>(StringComparer.Ordinal);
         private readonly ISecurityConfiguration _configuration;
+        private readonly IClock _clock;
         private readonly TicketSigner _signer;
         private long _lastSweep;
 
 
         /// <summary>Creates the store.</summary>
-        public DefaultIdentityStore(ISecurityConfiguration configuration)
+        /// <param name="configuration">the security settings</param>
+        /// <param name="clock">the app's clock: tells when sessions and keys expire</param>
+        public DefaultIdentityStore(ISecurityConfiguration configuration, IClock clock)
         {
             _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
+            _clock = clock ?? throw new ArgumentNullException(nameof(clock));
             _signer = new TicketSigner(configuration.KeyRotationInterval, configuration.MaxSessionLifetime);
         }
 
 
-        /// <summary>Gets the current time; for tests.</summary>
-        protected virtual DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
+        private DateTimeOffset UtcNow => new DateTimeOffset(DateTime.SpecifyKind(_clock.UtcNow, DateTimeKind.Utc));
 
 
         /// <inheritdoc />

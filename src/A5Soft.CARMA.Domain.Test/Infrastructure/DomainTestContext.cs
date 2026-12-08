@@ -13,8 +13,9 @@ namespace A5Soft.CARMA.Domain.Tests.Infrastructure
     /// </summary>
     public sealed class DomainTestContext : IDomainContext
     {
-        public DomainTestContext(BindingMode bindingMode = BindingMode.WinForms)
+        public DomainTestContext(BindingMode bindingMode = BindingMode.WinForms, IClock clock = null)
         {
+            Clock = clock ?? new TestClock();
             MetadataProvider = new DefaultMetadataProvider();
             ValidationProvider = new DefaultValidationEngineProvider(MetadataProvider,
                 new ServiceProviderRuleProvider(new RuleServices()));
@@ -26,6 +27,8 @@ namespace A5Soft.CARMA.Domain.Tests.Infrastructure
         public IValidationEngineProvider ValidationProvider { get; }
 
         public BindingMode BindingMode { get; }
+
+        public IClock Clock { get; }
 
         private sealed class RuleServices : IServiceProvider
         {

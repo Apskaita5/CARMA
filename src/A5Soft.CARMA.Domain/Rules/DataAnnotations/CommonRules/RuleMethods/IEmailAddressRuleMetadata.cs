@@ -6,7 +6,7 @@
     public interface IEmailAddressRuleMetadata : IRuleMetadata
     {
         /// <summary>
-        /// Gets a value indicating whether multiple email addresses can be specified (delimited by ;).
+        /// Gets a value indicating whether multiple email addresses can be specified (delimited by , or ;).
         /// </summary>
         public bool AllowMultipleAddresses { get; }
     }

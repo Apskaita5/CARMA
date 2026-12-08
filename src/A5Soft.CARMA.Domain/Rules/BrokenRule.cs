@@ -5,6 +5,8 @@ namespace A5Soft.CARMA.Domain.Rules
     /// <summary>
     /// Stores details about a specific broken business rule.
     /// </summary>
+    /// <remarks>A description may hold what a user typed (e.g. a file extension, an allowed values candidate):
+    /// encode it when rendering as HTML.</remarks>
     [Serializable]
     public class BrokenRule
     {

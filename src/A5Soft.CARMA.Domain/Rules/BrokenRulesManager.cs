@@ -40,6 +40,17 @@ namespace A5Soft.CARMA.Domain.Rules
             if (propertyName.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(propertyName));
 
             var result = new HashSet<string>(StringComparer.Ordinal) { propertyName };
+
+            // the entity level results report to the entity (no property): a property check never removes them, they
+            // are replaced as a whole when entity validation depends on the property (any property without metadata
+            // included)
+            if (_engine.EntityValidationDependsOn(propertyName))
+                Replace(r => r.Property.IsNullOrWhiteSpace(), _engine.GetBrokenRules(_parent));
+
+            // a property without metadata (non-public, or [IgnorePropertyMetadata]) has no rules, and no rule can
+            // depend on it: its change is only announced
+            if (!_engine.EntityMetadata.Properties.ContainsKey(propertyName)) return result;
+
             foreach (var dependantProp in _engine.GetDependentPropertyNames(propertyName))
             {
                 _ = result.Add(dependantProp);

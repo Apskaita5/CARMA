@@ -13,7 +13,7 @@ namespace A5Soft.CARMA.Application
     /// <remarks>An application context should delegate to it (<c>ApplicationContextBase</c>), never replace it:
     /// a replacement depending on the client data portal would make a circular dependency.</remarks>
     [DefaultServiceImplementation(typeof(Domain.IDomainContext))]
-    public sealed class DefaultApplicationContext : Domain.IDomainContext
+    public sealed class DefaultDomainContext : Domain.IDomainContext
     {
         /// <summary>
         /// Creates a new domain context.
@@ -21,12 +21,14 @@ namespace A5Soft.CARMA.Application
         /// <param name="metadataProvider">the metadata provider</param>
         /// <param name="validationProvider">the validation engine provider of the scope</param>
         /// <param name="settings">the domain settings fixed at startup</param>
-        public DefaultApplicationContext(IMetadataProvider metadataProvider,
-            IValidationEngineProvider validationProvider, IDomainSettings settings)
+        /// <param name="clock">the app's clock</param>
+        public DefaultDomainContext(IMetadataProvider metadataProvider,
+            IValidationEngineProvider validationProvider, IDomainSettings settings, IClock clock)
         {
             MetadataProvider = metadataProvider ?? throw new ArgumentNullException(nameof(metadataProvider));
             ValidationProvider = validationProvider ?? throw new ArgumentNullException(nameof(validationProvider));
             BindingMode = (settings ?? throw new ArgumentNullException(nameof(settings))).BindingMode;
+            Clock = clock ?? throw new ArgumentNullException(nameof(clock));
         }
 
 
@@ -38,5 +40,8 @@ namespace A5Soft.CARMA.Application
 
         /// <inheritdoc />
         public BindingMode BindingMode { get; }
+
+        /// <inheritdoc />
+        public IClock Clock { get; }
     }
 }

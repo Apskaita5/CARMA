@@ -329,35 +329,19 @@ namespace A5Soft.CARMA.Domain.Reflection
             return result;
         }
 
+        // the same-named properties of every interface the class implements, each interface once: GetInterfaces already
+        // lists the interfaces inherited by interfaces and base classes, and GetProperties on an interface returns only
+        // its own; the class is the one the property was read from, so an interface that only a derived class
+        // implements counts for a property its base class declares
         private static List<PropertyInfo> GetInterfaceProperties(PropertyInfo prop)
         {
-            var result = new List<PropertyInfo>();
+            var type = prop.ReflectedType ?? prop.DeclaringType;
+            if (null == type || type.IsInterface) return new List<PropertyInfo>();
 
-            if (null != prop.DeclaringType && !prop.DeclaringType.IsInterface)
-            {
-                foreach (var implInterface in prop.DeclaringType.GetInterfaces())
-                {
-                    result.AddRange(GetInterfaceProperties(implInterface, prop.Name));
-                }
-            }
-
-            return result;
-        }
-
-        private static List<PropertyInfo> GetInterfaceProperties(Type interfaceType, string propName)
-        {
-            var result = new List<PropertyInfo>(interfaceType.GetProperties()
-                .Where(p => p.Name == propName));
-
-            if (null != interfaceType.BaseType)
-                result.AddRange(GetInterfaceProperties(interfaceType.BaseType, propName));
-
-            foreach (var inheritedInterface in interfaceType.GetInterfaces())
-            {
-                result.AddRange(GetInterfaceProperties(inheritedInterface, propName));
-            }
-
-            return result;
+            return type.GetInterfaces()
+                .SelectMany(i => i.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                .Where(p => p.Name == prop.Name)
+                .ToList();
         }
 
         private static List<Type> GetInheritedTypes(Type type)
@@ -394,6 +378,40 @@ namespace A5Soft.CARMA.Domain.Reflection
             return result;
         }
 
+        /// <summary>
+        /// Gets the method that declares an attribute: the method itself, or the nearest method it overrides that
+        /// declares it (an attribute inherited by an override belongs to the assembly of the method declaring it).
+        /// </summary>
+        /// <returns>the declaring method; null if neither declares the attribute</returns>
+        internal static MethodInfo FindAttributeDeclaringMethod<TAttribute>(this MethodInfo method)
+            where TAttribute : Attribute
+        {
+            for (var current = method; null != current; current = GetOverriddenMethod(current))
+            {
+                if (current.IsDefined(typeof(TAttribute), false)) return current;
+            }
+            return null;
+        }
+
+        private static MethodInfo GetOverriddenMethod(MethodInfo method)
+        {
+            if (!method.IsVirtual || null == method.DeclaringType) return null;
+
+            var baseDefinition = method.GetBaseDefinition();
+            if (baseDefinition.DeclaringType == method.DeclaringType) return null;   // a new slot: overrides nothing
+
+            var parameterTypes = method.GetParameters().Select(p => p.ParameterType).ToArray();
+            for (var type = method.DeclaringType.BaseType; null != type; type = type.BaseType)
+            {
+                var candidate = type.GetMethod(method.Name, BindingFlags.Instance | BindingFlags.Public
+                    | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, parameterTypes, null);
+                if (null == candidate) continue;
+                var candidateBase = candidate.GetBaseDefinition();
+                if (candidateBase.Module == baseDefinition.Module && candidateBase.MetadataToken == baseDefinition.MetadataToken)
+                    return candidate;
+            }
+            return null;
+        }
 
 
         #region Enum Localization

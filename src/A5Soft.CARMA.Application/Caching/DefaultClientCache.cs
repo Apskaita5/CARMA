@@ -20,6 +20,7 @@ namespace A5Soft.CARMA.Application.Caching
         private readonly object _lock = new object();
         private readonly Dictionary<Type, Entry> _entries = new Dictionary<Type, Entry>();
         private readonly IDisposable _subscription;
+        private readonly IClock _clock;
         private long _version;
 
 
@@ -28,9 +29,11 @@ namespace A5Soft.CARMA.Application.Caching
         /// </summary>
         /// <param name="authentication">the scope's identity: a change empties the cache, as lookups may be
         /// filtered for the identity</param>
-        public DefaultClientCache(IAuthenticationStateProvider authentication)
+        /// <param name="clock">the app's clock: tells when a value expires</param>
+        public DefaultClientCache(IAuthenticationStateProvider authentication, IClock clock)
         {
             if (null == authentication) throw new ArgumentNullException(nameof(authentication));
+            _clock = clock ?? throw new ArgumentNullException(nameof(clock));
 
             _subscription = authentication.Subscribe(OnIdentityChanged);
         }
@@ -45,10 +48,7 @@ namespace A5Soft.CARMA.Application.Caching
             get { lock (_lock) return _version; }
         }
 
-        /// <summary>
-        /// Gets the current time; for tests.
-        /// </summary>
-        protected virtual DateTime UtcNow => DateTime.UtcNow;
+        private DateTime UtcNow => _clock.UtcNow;
 
 
         /// <inheritdoc />

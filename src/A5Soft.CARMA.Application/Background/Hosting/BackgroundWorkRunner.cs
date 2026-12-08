@@ -48,6 +48,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         private readonly IBackgroundScheduler _scheduler;
         private readonly ITenantPluginProvider _tenantPlugins;
         private readonly ITenantDirectory _tenants;
+        private readonly IClock _clock;
 
 
         /// <summary>
@@ -57,6 +58,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         /// <param name="registry">the event types, handlers and cron jobs</param>
         /// <param name="authentication">the scope's identity holder</param>
         /// <param name="tenantServices">the tenant service map, to check a tenant's plugins</param>
+        /// <param name="clock">the app's clock: the time of a retry or of a tenant's run</param>
         /// <param name="identities">the app's identity provider; null in a build without one (then a work item that
         /// runs fails, logged as critical)</param>
         /// <param name="scheduler">the background work provider, to enqueue the runs for the tenants; null in a build
@@ -67,7 +69,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         /// identity provider) still passes a container's validation of every registration (e.g. the
         /// <c>ValidateOnBuild</c> of the generic host in development).</remarks>
         public BackgroundWorkRunner(IServiceProvider services, BackgroundWorkRegistry registry,
-            IAuthenticationStateProvider authentication, TenantServiceMap tenantServices,
+            IAuthenticationStateProvider authentication, TenantServiceMap tenantServices, IClock clock,
             IIdentityProvider identities = null, IBackgroundScheduler scheduler = null,
             ITenantPluginProvider tenantPlugins = null, ITenantDirectory tenants = null)
         {
@@ -75,6 +77,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             _registry = registry ?? throw new ArgumentNullException(nameof(registry));
             _authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
             _tenantServices = tenantServices ?? throw new ArgumentNullException(nameof(tenantServices));
+            _clock = clock ?? throw new ArgumentNullException(nameof(clock));
             _identities = identities;
             _scheduler = scheduler;
             _tenantPlugins = tenantPlugins;
@@ -201,7 +204,8 @@ namespace A5Soft.CARMA.Application.Background.Hosting
                 var tenantRun = run.ForTenant(tenantId, run.CorrelationId);
                 try
                 {
-                    await _scheduler.EnqueueAsync(tenantRun, DateTime.UtcNow, CancellationToken.None).ConfigureAwait(false);
+                    await _scheduler.EnqueueAsync(tenantRun, _clock.UtcNow, CancellationToken.None)
+                        .ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -302,22 +306,22 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             if (null != exception.ToTransientException())
             {
                 // before the work is created (fetching the identity, the tenants): the default policy
-                DateTime? next = null;
+                TimeSpan? delay = null;
                 try
                 {
-                    next = null == work
-                        ? BackgroundRetry.GetRetryTime(BackgroundRetry.DefaultPolicy, attempt + 1)
-                        : work.GetRetryTime(attempt + 1, exception);
+                    delay = null == work
+                        ? BackgroundRetry.GetRetryDelay(BackgroundRetry.DefaultPolicy, attempt + 1)
+                        : work.GetRetryDelay(attempt + 1, exception);
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogError($"{work?.GetType().FullName}.{nameof(IBackgroundWork.GetRetryTime)} has failed.", ex);
+                    Logger.LogError($"{work?.GetType().FullName}.{nameof(IBackgroundWork.GetRetryDelay)} has failed.", ex);
                 }
 
-                if (next.HasValue)
+                if (delay.HasValue)
                 {
-                    var atUtc = next.Value.Kind == DateTimeKind.Local ? next.Value.ToUniversalTime()
-                        : DateTime.SpecifyKind(next.Value, DateTimeKind.Utc);
+                    var atUtc = DateTime.SpecifyKind(_clock.UtcNow, DateTimeKind.Utc)
+                        .Add(delay.Value > TimeSpan.Zero ? delay.Value : TimeSpan.Zero);
                     Logger.LogInfo($"{description} will be attempted again at {atUtc:O}, correlation id {correlationId}.");
                     return WorkResult.Retry(atUtc);
                 }

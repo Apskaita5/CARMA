@@ -6,6 +6,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
     /// <summary>
     /// An attribute that adds a max string length validation rule.
     /// </summary>
+    /// <remarks>Measures the value as stored, spaces included (a setter called with <c>trimValue: false</c> and a POCO
+    /// keep them): the limit to set is the storage's, e.g. the column length.</remarks>
     [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
     public class MaxLengthAttribute : PropertyValidationAttribute, IStringLengthRuleMetadata, IConstraintSource
     {

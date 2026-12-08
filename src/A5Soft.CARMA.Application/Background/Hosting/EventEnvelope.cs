@@ -22,7 +22,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         private EventEnvelope() { }
 
         internal EventEnvelope(string eventKey, string handlerKey, string tenantId, string userId,
-            Guid sessionId, string correlationId, string payload)
+            Guid sessionId, string correlationId, string payload, DateTime createdUtc)
         {
             Id = Guid.NewGuid();
             EventKey = eventKey;
@@ -31,7 +31,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             UserId = userId;
             SessionId = sessionId;
             CorrelationId = correlationId;
-            CreatedUtc = DateTime.UtcNow;
+            CreatedUtc = createdUtc;
             Payload = payload;
         }
 

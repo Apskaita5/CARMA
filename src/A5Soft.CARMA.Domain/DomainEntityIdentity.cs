@@ -10,9 +10,11 @@ namespace A5Soft.CARMA.Domain
     /// <remarks>
     /// <para>The class is fully compatible with a HashSet and a Dictionary out of the box.</para>
     /// <para>A key is trimmed and lower-cased (invariant culture): keys are case-insensitive, so a key whose case
-    /// matters (e.g. base64) cannot be used as it is. Identities of different entity types never compare equal; the
-    /// conversion to a string is explicit for that reason (an implicit one would let <c>invoiceId == customerId</c>
-    /// compile as a comparison of strings).</para>
+    /// matters (e.g. base64) cannot be used as it is, and string keys must be unique ignoring case. A key is compared
+    /// as text: create identities from typed keys with the Orm <c>ToIdentity</c> helpers only (a Guid as its "N"
+    /// form), never from <c>guid.ToString()</c> or another format, which reads as another key.
+    /// Identities of different entity types never compare equal; the conversion to a string is explicit for that reason
+    /// (an implicit one would let <c>invoiceId == customerId</c> compile as a comparison of strings).</para>
     /// <para>An identity crosses a boundary as its <see cref="Key"/> (serialized by the property, rebuilt by the
     /// constructor, which normalizes it): the class is not [Serializable], as a serializer of fields would carry the
     /// hash code computed in another process and skip the normalization.</para>

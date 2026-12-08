@@ -15,15 +15,16 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
                 ruleMetadata, out var op))
                 return null;
 
-            // NaN or an infinity (on either side) compares to nothing: the rule fails
-            if (!ValueHelpers.IsNotFinite(op))
+            // NaN or an infinity (on either side), or a date not set, compares to nothing: the rule fails
+            if (!ValueHelpers.IsNotFinite(op) && !ValueHelpers.HasNull(op))
             {
                 var comparison = ValueHelpers.CompareValues(op, ruleMetadata.SignificantDigits,
                     ruleMetadata.EvaluateTime);
                 if (comparison < 0 || (comparison == 0 && ruleMetadata.EqualValuesAreValid)) return null;
             }
 
-            return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), op.ReferenceProperty.GetDisplayName());
+            return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), op.ReferenceProperty.GetDisplayName()));
         }
 
         /// <summary>

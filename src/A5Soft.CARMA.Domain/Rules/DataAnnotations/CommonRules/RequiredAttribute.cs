@@ -21,7 +21,9 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
 
 
         /// <summary>
-        /// Gets or sets a value indicating whether the property value is a reference (primary key) of a domain entity.
+        /// Gets or sets a value indicating whether the property value is a reference (primary key) of a domain entity:
+        /// a string (valid when not blank), an integral number (valid when positive), a Guid (valid when not empty), or a
+        /// lookup or identity (valid when its key is not blank).
         /// </summary>
         public bool IsKeyReference { get; set; }
 

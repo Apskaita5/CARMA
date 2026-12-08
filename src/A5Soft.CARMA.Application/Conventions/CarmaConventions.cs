@@ -86,7 +86,7 @@ namespace A5Soft.CARMA.Application.Conventions
                 new ClientCachingRule(), new LookupDeclaredRule(), new SessionLoggingRule(), new MetadataTextFormatRule(),
                 new ResourceKeysRule(), new ResourceUsageRule(), new ActionsRule(), new FormsRule(), new UserMenuRule(),
                 new PluginAcceptanceRule(), new ServiceResolutionRule(), new MainMenuBuildRule(), new UserMenuBuildRule(),
-                new ExceptionFactoryRule()
+                new ExceptionFactoryRule(), new SystemClockRule()
             })
             .ToList();
 

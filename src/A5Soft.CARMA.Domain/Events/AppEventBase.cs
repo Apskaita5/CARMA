@@ -6,15 +6,15 @@ namespace A5Soft.CARMA.Domain.Events
     /// A base for application events: an identifier and the time the event occurred.
     /// </summary>
     /// <remarks>
-    /// <para>A derived event is immutable: read-only properties, a public constructor for a new event (calling
-    /// <see cref="AppEventBase()"/>) and a private constructor marked with
+    /// <para>A derived event is immutable: read-only properties, a public constructor for a new event (taking the
+    /// app's clock and calling <see cref="AppEventBase(IClock)"/>) and a private constructor marked with
     /// <see cref="SerializationConstructorAttribute"/> taking every property, its own and
     /// <c>eventId</c> and <c>occurredOn</c>, calling <see cref="AppEventBase(Guid, DateTime)"/>.</para>
     /// <example><code>
     /// [BackgroundKey("claims.approved")]
     /// public sealed class ClaimApproved : AppEventBase
     /// {
-    ///     public ClaimApproved(string claimId) { ClaimId = claimId; }
+    ///     public ClaimApproved(IClock clock, string claimId) : base(clock) { ClaimId = claimId; }
     ///
     ///     [SerializationConstructor]
     ///     private ClaimApproved(Guid eventId, DateTime occurredOn, string claimId) : base(eventId, occurredOn)
@@ -27,13 +27,12 @@ namespace A5Soft.CARMA.Domain.Events
     public abstract class AppEventBase : IAppEvent
     {
         /// <summary>
-        /// Creates a new event: a new identifier, occurring now.
+        /// Creates a new event: a new identifier, occurring now by the app's clock.
         /// </summary>
-        protected AppEventBase()
-        {
-            EventId = Guid.NewGuid();
-            OccurredOn = DateTime.UtcNow;
-        }
+        /// <param name="clock">the app's clock (<see cref="IDomainContext.Clock"/>)</param>
+        protected AppEventBase(IClock clock)
+            : this(Guid.NewGuid(), (clock ?? throw new ArgumentNullException(nameof(clock))).UtcNow)
+        { }
 
         /// <summary>
         /// Recreates an event: for the serialization constructor of a derived event.

@@ -7,6 +7,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
     /// <summary>
     /// An attribute that adds a file extension validation rule.
     /// </summary>
+    /// <remarks>Checks the value of the property (a size, an extension) as a client sets it, not a file: the server
+    /// checks the content it receives itself.</remarks>
     [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
     public class FileExtensionAttribute : PropertyValidationAttribute, IFileExtensionRuleMetadata, IConstraintSource
     {

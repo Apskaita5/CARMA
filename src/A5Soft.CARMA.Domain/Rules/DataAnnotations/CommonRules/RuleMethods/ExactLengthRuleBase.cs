@@ -18,9 +18,11 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
 
             if (value is string validatedValue)
             {
-                if (validatedValue.IsNullOrWhiteSpace() || validatedValue.Trim().Length == ruleMetadata.LengthLimit) return null;
+                // the length stored: untrimmed (a setter may keep the spaces, a POCO is never trimmed); empty is not set
+                if (validatedValue.Length < 1 || validatedValue.Length == ruleMetadata.LengthLimit) return null;
 
-                return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName());
+                return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                    GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName()));
             }
 
             return null;

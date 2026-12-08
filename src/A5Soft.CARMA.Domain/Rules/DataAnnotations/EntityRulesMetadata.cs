@@ -20,6 +20,9 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
         private readonly ReadOnlyDictionary<string, List<IRuleMetadata>> _propertyValidationRules;
         private readonly Dictionary<string, HashSet<string>> _reverseDependencyMap =
             new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        // the properties the entity rules read (related and enabled properties); any, when a rule declares none
+        private readonly HashSet<string> _entityValidationInputs = new HashSet<string>(StringComparer.Ordinal);
+        private readonly bool _entityValidationDependsOnAny;
 
         #endregion
 
@@ -36,10 +39,24 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
             EntityValidationRules = new ReadOnlyCollection<IRuleMetadata>(EntityMetadata.EntityType
                 .GetCustomAttributesWithInheritance<EntityValidationAttribute>()
                 .Select(a => (IRuleMetadata)a).ToList());
-
+            
             foreach (var rule in EntityValidationRules)
             {
                 if (!requiredRules.Contains(rule.RuleType)) requiredRules.Add(rule.RuleType);
+
+                if (rule is EntityValidationAttribute entityRule && entityRule.DependsOnAnyProperty)
+                {
+                    _entityValidationDependsOnAny = true;
+                    continue;
+                }
+
+                foreach (var related in rule.GetRelatedProperties())
+                {
+                    if (!EntityMetadata.Properties.ContainsKey(related))
+                        throw new InvalidOperationException($"Entity rule {rule.RuleType.Name} on " +
+                            $"{EntityMetadata.EntityType.Name} references unknown property {related}.");
+                    _entityValidationInputs.Add(related);
+                }
             }
 
             var relevantProperties = EntityMetadata.EntityType.GetProperties()
@@ -113,6 +130,13 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
                 && dependants.Count > 0) return dependants.ToArray();
             return _noDependants;
         }
+
+        /// <summary>
+        /// Gets a value indicating whether the entity rules are to be checked again when a property changes: a rule
+        /// reads it, or declares no properties it reads.
+        /// </summary>
+        public bool EntityValidationDependsOn(string propName)
+            => _entityValidationDependsOnAny || (null != propName && _entityValidationInputs.Contains(propName));
 
         public IReadOnlyList<IRuleMetadata> GetRulesFor(string propName)
         {

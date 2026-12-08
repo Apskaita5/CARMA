@@ -7,6 +7,7 @@ using A5Soft.CARMA.Domain.Reflection;
 using A5Soft.CARMA.Domain.Rules;
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
@@ -632,10 +633,42 @@ namespace A5Soft.CARMA.Domain
         /// <param name="fieldName">a name of the field (or property) that has changed</param>
         /// <param name="sender">a (child) object that raised the event</param>
         /// <param name="e">change event arguments</param>
+        /// <remarks>An item added to or removed from a child list re-checks the rules of the list property (e.g.
+        /// <see cref="Rules.DataAnnotations.CommonRules.ItemCountAttribute"/>).</remarks>
         internal virtual void ChildHasChanged(string fieldName, object sender, ChildChangedEventArgs e)
         {
+            if (IsOwnListStructureChange(sender, e)) RecheckChildListRules(fieldName);
+
             if (null == e.ListChangedArgs || e.ListChangedArgs.ListChangedType != ListChangedType.ItemChanged)
                 OnChildChanged(e);
+        }
+
+        // the list itself raised it (not an item, nor a grandchild bubbling up), and it gained or lost items
+        private static bool IsOwnListStructureChange(object sender, ChildChangedEventArgs e)
+        {
+            if (null == sender || !ReferenceEquals(sender, e.ChildObject)) return false;
+
+            if (null != e.ListChangedArgs)
+            {
+                var type = e.ListChangedArgs.ListChangedType;
+                return type == ListChangedType.ItemAdded || type == ListChangedType.ItemDeleted
+                    || type == ListChangedType.Reset;
+            }
+
+            if (null != e.CollectionChangedArgs)
+                return e.CollectionChangedArgs.Action != NotifyCollectionChangedAction.Move;
+
+            return false;
+        }
+
+        // the list property itself is not announced: a bound list control would only rebind the same list
+        private void RecheckChildListRules(string propertyName)
+        {
+            if (_suspendValidation > 0 || propertyName.IsNullOrWhiteSpace()) return;
+
+            var affected = RulesManager.CheckPropertyRules(propertyName);
+            affected.Remove(propertyName);
+            if (affected.Count > 0) OnPropertiesChanged(affected.ToArray());
         }
 
         #endregion

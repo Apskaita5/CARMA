@@ -22,6 +22,8 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// (<see cref="Conventions.DomainConventions.ValidateType"/>, <see cref="Conventions.DomainConventions.ValidateEnum"/>)
     /// and throws <see cref="InvalidOperationException"/> listing every violation. A failed build is not cached:
     /// it throws again on the next request.</para>
+    /// <para>The caches are process wide and keyed by type (as are the resource, enum and type caches of the
+    /// framework): an assembly whose types have metadata cannot be unloaded, so plugins are not unloadable.</para>
     /// </remarks>
     [DefaultServiceImplementation(typeof(IMetadataProvider))]
     public class DefaultMetadataProvider : IMetadataProvider

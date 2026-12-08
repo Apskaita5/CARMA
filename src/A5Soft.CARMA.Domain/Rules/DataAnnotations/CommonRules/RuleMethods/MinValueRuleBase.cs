@@ -14,9 +14,10 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             // NaN or an infinity is out of any range
             if (ValueHelpers.IsNotFinite(value)
                 || ValueHelpers.CompareToLimit(value, ruleMetadata.ValueLimit, ruleMetadata.SignificantDigits) < 0)
-                return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(),
-                ValueHelpers.FormatLimit(propertyMetadata.PropertyType, ruleMetadata.ValueLimit,
-                ruleMetadata.SignificantDigits, true));
+                return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                    GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(),
+                    ValueHelpers.FormatLimit(propertyMetadata.PropertyType, ruleMetadata.ValueLimit,
+                    ruleMetadata.SignificantDigits, true)));
             return null;
         }
 

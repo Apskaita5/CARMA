@@ -1,4 +1,5 @@
-﻿using System;
+﻿using A5Soft.CARMA.Domain.Reflection;
+using System;
 using System.Reflection;
 
 namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
@@ -19,7 +20,9 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
             if (null == method) throw new ArgumentNullException(nameof(method));
             _descriptionAttribute = descriptionAttribute ?? throw new ArgumentNullException(nameof(descriptionAttribute));
             Name = method.Name;
-            _assembly = (method.DeclaringType ?? entityType).Assembly;
+            // the texts are the assembly's that declares the attribute (an override may inherit it from another)
+            _assembly = (method.FindAttributeDeclaringMethod<MethodDescriptionAttribute>()?.DeclaringType
+                ?? method.DeclaringType ?? entityType).Assembly;
             ResourceResolver.EnsureConfigured(_assembly);
         }
 

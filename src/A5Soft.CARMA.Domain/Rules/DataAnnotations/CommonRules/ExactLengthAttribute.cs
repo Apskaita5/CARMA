@@ -6,6 +6,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
     /// <summary>
     /// An attribute that adds an exact (string) length validation rule.
     /// </summary>
+    /// <remarks>Measures the value as stored, spaces included; an empty value is not checked (add
+    /// <see cref="RequiredAttribute"/> to require one).</remarks>
     [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
     public class ExactLengthAttribute : PropertyValidationAttribute, IStringLengthRuleMetadata, IConstraintSource
     {

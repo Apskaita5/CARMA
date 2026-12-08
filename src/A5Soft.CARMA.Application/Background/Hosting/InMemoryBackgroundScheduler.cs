@@ -30,6 +30,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         private readonly CancellationTokenSource _stop = new CancellationTokenSource();
         private readonly ILogger _logger;
         private readonly IBackgroundScopeFactory _scopes;
+        private readonly IClock _clock;
         private Task _worker;
         private DateTime? _drainUntilUtc;
         private bool _closed;
@@ -39,11 +40,14 @@ namespace A5Soft.CARMA.Application.Background.Hosting
         /// Creates the scheduler.
         /// </summary>
         /// <param name="logger">the logger</param>
+        /// <param name="clock">the app's clock: tells which work items are due (the waits between them are real
+        /// time, at most a minute, so a moved test clock is noticed within that)</param>
         /// <param name="scopeFactory">creates the scope of each work item; null if the app registers none (then
         /// nothing can be enqueued)</param>
-        public InMemoryBackgroundScheduler(ILogger logger, IBackgroundScopeFactory scopeFactory = null)
+        public InMemoryBackgroundScheduler(ILogger logger, IClock clock, IBackgroundScopeFactory scopeFactory = null)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _clock = clock ?? throw new ArgumentNullException(nameof(clock));
             _scopes = scopeFactory;
         }
 
@@ -83,7 +87,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             lock (_lock)
             {
                 if (null != _drainUntilUtc) return;
-                _drainUntilUtc = DateTime.UtcNow.Add(timeout);
+                _drainUntilUtc = UtcNow.Add(timeout);
                 worker = _worker;
                 if (null == worker) _closed = true;
             }
@@ -99,6 +103,8 @@ namespace A5Soft.CARMA.Application.Background.Hosting
             }
         }
 
+
+        private DateTime UtcNow => DateTime.SpecifyKind(_clock.UtcNow, DateTimeKind.Utc);
 
         private void Enqueue(WorkItem item)
         {
@@ -130,7 +136,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
 
                 lock (_lock)
                 {
-                    var now = DateTime.UtcNow;
+                    var now = UtcNow;
                     var first = _queue.Count > 0 ? _queue[0] : null;
 
                     if (null != _drainUntilUtc && (now >= _drainUntilUtc || _stop.IsCancellationRequested))
@@ -209,7 +215,7 @@ namespace A5Soft.CARMA.Application.Background.Hosting
 
         private void Requeue(string wire, WorkItem item, WorkResult result)
         {
-            var retry = new WorkItem(wire, item.IsCron, result.RetryAtUtc ?? DateTime.UtcNow, item.Description);
+            var retry = new WorkItem(wire, item.IsCron, result.RetryAtUtc ?? UtcNow, item.Description);
             lock (_lock)
             {
                 // still open while draining: the retry runs if it falls due in time, otherwise it is logged as left

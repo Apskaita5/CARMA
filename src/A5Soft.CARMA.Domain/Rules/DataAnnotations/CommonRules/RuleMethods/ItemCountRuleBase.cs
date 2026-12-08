@@ -16,9 +16,11 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             var count = CountItems(value);
 
             if (count < ruleMetadata.MinCount)
-                return GetTooFewLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), ruleMetadata.MinCount);
+                return ValueHelpers.EnsureMessage(this, nameof(GetTooFewLocalizedErrorMessageFor),
+                    GetTooFewLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), ruleMetadata.MinCount));
             if (count > ruleMetadata.MaxCount)
-                return GetTooManyLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), ruleMetadata.MaxCount);
+                return ValueHelpers.EnsureMessage(this, nameof(GetTooManyLocalizedErrorMessageFor),
+                    GetTooManyLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), ruleMetadata.MaxCount));
 
             return null;
         }

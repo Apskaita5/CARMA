@@ -27,7 +27,9 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
         /// <summary>
         /// A name of a bool property that determines whether the rule is checked. (if any)
         /// </summary>
-        /// <remarks>the property should be of type <see cref="bool"/></remarks>
+        /// <remarks>A bool property with metadata. The rule is checked again when that property's change is
+        /// announced: a calculated enabled property must announce its changes (or the rule list it as related).
+        /// </remarks>
         string EnabledProperty { get; }
 
         /// <summary>

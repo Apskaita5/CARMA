@@ -5,6 +5,8 @@ namespace A5Soft.CARMA.Domain.Rules
     /// <summary>
     /// Common interface for validation providers (services) for use in dependency injection.
     /// </summary>
+    /// <remarks>Validation on a client is a convenience for the user: the server validates again whatever it
+    /// receives, a client can be modified.</remarks>
     [Service(ServiceLifetime.Scoped)]
     public interface IValidationEngineProvider
     {

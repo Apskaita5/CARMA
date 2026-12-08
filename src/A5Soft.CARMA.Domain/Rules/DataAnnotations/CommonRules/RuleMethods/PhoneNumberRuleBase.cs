@@ -27,7 +27,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
 
             if (IsValidPhoneNumber(text, ruleMetadata.AllowMultiple)) return null;
 
-            return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName());
+            return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName()));
         }
 
         /// <summary>

@@ -217,6 +217,20 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// </summary>
         public const string SessionLogging = "Carma.SessionLogging";
 
+        /// <summary>
+        /// <para><b>Checks:</b> use cases, domain objects, lookups, query results (and their items) and repositories
+        /// read the current time from the app's clock (<see cref="IClock"/>), never directly from DateTime.Now,
+        /// DateTime.Today, DateTime.UtcNow, DateTimeOffset.Now or DateTimeOffset.UtcNow (read from IL, the lambdas and
+        /// async methods of the type included; the framework's own types are not checked).</para>
+        /// <para><b>Runs:</b> unit tests; a warning: a test cannot fix such a time, and DateTime.Today is the
+        /// machine's date, not the business's.</para>
+        /// <para><b>Fix:</b> read the context's <see cref="IDomainContext.Clock"/>, or take <see cref="IClock"/> by
+        /// constructor (a repository, a rule, a service).</para>
+        /// <para><b>Excuse:</b> on the method or the type, e.g. where the machine's time is meant (a technical
+        /// timestamp of a log).</para>
+        /// </summary>
+        public const string SystemClock = "Carma.SystemClock";
+
         #endregion
 
         #region Metadata and resources
@@ -225,13 +239,60 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// <para><b>Checks:</b> the metadata declarations of every type and enum: resources declared where keys are used,
         /// data kinds compatible with their properties, round orders and line counts in range, list columns only on list
         /// items, [VisibleWhen] and [LookupDisplay] naming fit properties, allowed values rules only on lookups and enums,
-        /// no metadata attributes where metadata is ignored, no DataAnnotations' DisplayAttribute, no description
-        /// inherited ambiguously.</para>
+        /// common rules only on properties of the types they handle and naming fit properties (reference, enabled,
+        /// person and country properties), key references only on key types, entity rules naming fit properties (enabled,
+        /// related), no write-only properties, no hidden properties (declared again with new, by a class or an
+        /// interface), no metadata attributes where metadata is ignored, no DataAnnotations' DisplayAttribute, no
+        /// description inherited ambiguously.</para>
         /// <para><b>Runs:</b> unit tests; an error. The same checks run when a type's metadata is built, and throw.</para>
         /// <para><b>Fix:</b> as the message tells.</para>
         /// <para><b>Excuse:</b> on the property or the type (in unit tests only: building the metadata still throws).</para>
         /// </summary>
         public const string DomainMetadata = "Carma.DomainMetadata";
+
+        /// <summary>
+        /// <para><b>Checks:</b> metadata declarations that work but do less than they seem to: a required rule on a
+        /// non-nullable bool, enum, Guid (not a key reference), TimeSpan, DateTimeOffset or char, where every value is
+        /// meaningful so it can never fail; a rule attribute that may be declared once only (AllowMultiple = false) more
+        /// than once on a property, by being declared again on an interface or a base class,
+        /// where every one runs; [MethodDescription] on a non-public or static method, which metadata never reads.</para>
+        /// <para><b>Runs:</b> unit tests; a warning.</para>
+        /// <para><b>Fix:</b> make the property nullable or use a range or sanity rule; keep one declaration of the
+        /// rule; describe a public instance method, or remove the attribute.</para>
+        /// <para><b>Excuse:</b> on the property, the method or the type.</para>
+        /// </summary>
+        public const string DomainMetadataHints = "Carma.DomainMetadataHints";
+
+        /// <summary>
+        /// <para><b>Checks:</b> every rule interface named by the rule attributes (property and entity rules) of the
+        /// checked domain types has an implementation among the checked types or the framework's.</para>
+        /// <para><b>Runs:</b> unit tests; an error: without one, an entity fails when it is first created.</para>
+        /// <para><b>Fix:</b> derive the app's implementation (e.g. from the matching CommonRules base); check the
+        /// assembly that holds it together with the domain assembly.</para>
+        /// <para><b>Excuse:</b> on the property or the type, e.g. where the implementation lives in an assembly that is
+        /// not checked.</para>
+        /// </summary>
+        public const string RulesImplemented = "Carma.RulesImplemented";
+
+        /// <summary>
+        /// <para><b>Checks:</b> the app's validation rule implementations keep no state: no instance or static fields
+        /// that are not readonly.</para>
+        /// <para><b>Runs:</b> unit tests; a warning: a rule is shared by every entity, user and thread of its lifetime
+        /// (a singleton, or a scope).</para>
+        /// <para><b>Fix:</b> make the field readonly (set in the constructor), or keep the value in a local.</para>
+        /// <para><b>Excuse:</b> on the field or the type, e.g. a thread safe cache.</para>
+        /// </summary>
+        public const string StatelessRules = "Carma.StatelessRules";
+
+        /// <summary>
+        /// <para><b>Checks:</b> every settable string property with metadata of a domain object has [MaxLength] or
+        /// [ExactLength].</para>
+        /// <para><b>Runs:</b> unit tests; a warning: a value longer than the storage holds fails only when it is
+        /// saved.</para>
+        /// <para><b>Fix:</b> add [MaxLength] with the storage's limit (an app level constant).</para>
+        /// <para><b>Excuse:</b> on the property or the type, e.g. text stored without a limit.</para>
+        /// </summary>
+        public const string UnboundedText = "Carma.UnboundedText";
 
         /// <summary>
         /// <para><b>Checks:</b> the confirmation question, bulk confirmation question and success message of every use

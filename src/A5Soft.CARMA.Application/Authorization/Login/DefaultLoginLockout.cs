@@ -14,15 +14,20 @@ namespace A5Soft.CARMA.Application.Authorization.Login
         private readonly ConcurrentDictionary<string, Entry> _entries
             = new ConcurrentDictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         private readonly ISecurityConfiguration _configuration;
+        private readonly IClock _clock;
 
 
         /// <summary>Creates the lockout.</summary>
-        public DefaultLoginLockout(ISecurityConfiguration configuration)
-            => _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
+        /// <param name="configuration">the security settings</param>
+        /// <param name="clock">the app's clock: tells when a lockout ends</param>
+        public DefaultLoginLockout(ISecurityConfiguration configuration, IClock clock)
+        {
+            _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
+            _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        }
 
 
-        /// <summary>Gets the current time; for tests.</summary>
-        protected virtual DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
+        private DateTimeOffset UtcNow => new DateTimeOffset(DateTime.SpecifyKind(_clock.UtcNow, DateTimeKind.Utc));
 
 
         /// <inheritdoc />

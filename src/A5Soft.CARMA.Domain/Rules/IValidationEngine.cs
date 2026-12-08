@@ -43,6 +43,14 @@ namespace A5Soft.CARMA.Domain.Rules
         IReadOnlyCollection<BrokenRule> GetBrokenRules(object instance);
 
         /// <summary>
+        /// Gets a value indicating whether the entity level checks (<see cref="GetBrokenRules(object)"/>) may change
+        /// when a property changes: they read the property, or declare no properties they read (so depend on any).
+        /// </summary>
+        /// <param name="propName">the property that has changed (one without metadata included)</param>
+        /// <returns>true if the entity level checks are to run again</returns>
+        bool EntityValidationDependsOn(string propName);
+
+        /// <summary>
         /// Checks all business rules for the entity instance and returns a list of broken rules.
         /// (empty list, if no broken rules)
         /// </summary>

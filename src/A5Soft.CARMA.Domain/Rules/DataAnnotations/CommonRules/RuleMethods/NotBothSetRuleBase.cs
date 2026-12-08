@@ -17,7 +17,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
 
             if (!IsSet(value, ruleMetadata) || !IsSet(refProp.GetValue(instance), ruleMetadata)) return null;
 
-            return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), refProp.GetDisplayName());
+            return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), refProp.GetDisplayName()));
         }
 
         /// <summary>

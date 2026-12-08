@@ -3,6 +3,9 @@
     /// <summary>
     /// Values for validation rule severities.
     /// </summary>
+    /// <remarks>Only <see cref="Error"/> makes an object invalid (IsValid, IsSavable), and only rules of Error severity
+    /// give UI constraints (<see cref="IPropertyConstraints"/>); warnings and information are shown, never
+    /// enforced.</remarks>
     public enum RuleSeverity
     {
         /// <summary>

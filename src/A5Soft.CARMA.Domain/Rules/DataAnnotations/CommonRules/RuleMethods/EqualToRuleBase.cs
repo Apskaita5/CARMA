@@ -19,7 +19,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
                 && ValueHelpers.ValuesEqual(op, ruleMetadata.SignificantDigits, ruleMetadata.StringComparison))
                 return null;
 
-            return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), op.ReferenceProperty.GetDisplayName());
+            return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), op.ReferenceProperty.GetDisplayName()));
         }
 
         /// <summary>

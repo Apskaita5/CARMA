@@ -26,14 +26,16 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             if (!(value is string text) || text.IsNullOrWhiteSpace()) return null;
 
             var iban = Normalize(text);
-            if (!IsValid(iban)) return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName());
+            if (!IsValid(iban)) return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName()));
 
             var allowed = ruleMetadata.AllowedCountries?.Where(c => !c.IsNullOrWhiteSpace()).ToArray();
             if (null != allowed && allowed.Length > 0)
             {
                 var country = iban.Substring(0, 2);
                 if (!allowed.Any(c => string.Equals(c.Trim(), country, StringComparison.OrdinalIgnoreCase)))
-                    return GetCountryNotAllowedLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), country);
+                    return ValueHelpers.EnsureMessage(this, nameof(GetCountryNotAllowedLocalizedErrorMessageFor),
+                        GetCountryNotAllowedLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), country));
             }
 
             return null;

@@ -4,7 +4,7 @@ using System;
 namespace A5Soft.CARMA.Application.Background
 {
     /// <summary>
-    /// Retry times for background work from an <see cref="IRetryPolicy"/>.
+    /// Retry delays for background work from an <see cref="IRetryPolicy"/>.
     /// </summary>
     public static class BackgroundRetry
     {
@@ -17,17 +17,17 @@ namespace A5Soft.CARMA.Application.Background
 
 
         /// <summary>
-        /// Gets the time of the next attempt by a policy.
+        /// Gets the delay before the next attempt by a policy.
         /// </summary>
         /// <param name="policy">the policy</param>
         /// <param name="failedAttempts">the number of attempts that have failed so far (1 after the first failure)</param>
-        /// <returns>now plus the policy's delay for the retry; null once the policy's retries are used up</returns>
-        public static DateTime? GetRetryTime(IRetryPolicy policy, int failedAttempts)
+        /// <returns>the policy's delay for the retry; null once the policy's retries are used up</returns>
+        public static TimeSpan? GetRetryDelay(IRetryPolicy policy, int failedAttempts)
         {
             if (null == policy) throw new ArgumentNullException(nameof(policy));
             if (failedAttempts < 1 || failedAttempts > policy.RetryAttempts) return null;
 
-            return DateTime.UtcNow.Add(policy.GetDelayForRetry(failedAttempts));
+            return policy.GetDelayForRetry(failedAttempts);
         }
     }
 }

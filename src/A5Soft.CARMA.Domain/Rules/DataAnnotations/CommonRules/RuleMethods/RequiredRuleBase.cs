@@ -16,7 +16,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
                 ruleMetadata.AllowEmptyStrings))
                 return null;
 
-            return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName());
+            return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName()));
         }
 
         /// <summary>

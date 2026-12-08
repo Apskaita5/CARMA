@@ -23,7 +23,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
 
                 if (IsValidEmailAddress(validatedEmail, ruleMetadata.AllowMultipleAddresses)) return null;
 
-                return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName());
+                return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                    GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName()));
             }
 
             return null;
@@ -36,12 +37,19 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
         /// <returns>a localized error message for current culture</returns>
         protected abstract string GetLocalizedErrorMessageFor(string localizedPropName);
 
+        /// <summary>
+        /// Gets a value indicating whether a value is an email address (or a list of them).
+        /// </summary>
+        /// <param name="emailAddress">the value to check</param>
+        /// <param name="allowMultiple">whether multiple addresses delimited by , or ; are allowed (empty items are
+        /// ignored, at least one address is required)</param>
+        /// <returns>true if valid</returns>
         protected static bool IsValidEmailAddress(string emailAddress, bool allowMultiple)
         {
             if (allowMultiple)
             {
                 var anyValidInList = false;
-                foreach (var emailAddressItem in emailAddress.Split(';')
+                foreach (var emailAddressItem in emailAddress.Split(',', ';')
                     .Select(s => s.Trim())
                     .Where(s => s.Length > 0))
                 {
@@ -56,19 +64,24 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             else return IsValidEmailAddress(emailAddress);
         }
 
+        // lenient, but safe to put in a mail header: one @ with something before it, a domain with a dot inside it,
+        // no white space (CR/LF included), control characters or list separators
         private static bool IsValidEmailAddress(string emailAddress)
         {
-            int atCount = 0;
+            if (string.IsNullOrEmpty(emailAddress)) return false;
 
-            foreach (char c in emailAddress)
+            foreach (var c in emailAddress)
             {
-                if (c == '@')
-                {
-                    atCount++;
-                }
+                if (char.IsWhiteSpace(c) || char.IsControl(c) || c == ',' || c == ';') return false;
             }
 
-            return (atCount == 1 && emailAddress[0] != '@' && emailAddress[emailAddress.Length - 1] != '@');
+            var at = emailAddress.IndexOf('@');
+            if (at < 1 || at != emailAddress.LastIndexOf('@')) return false;
+
+            var domain = emailAddress.Substring(at + 1);
+            var dot = domain.IndexOf('.');
+            return dot > 0 && !domain.EndsWith(".", StringComparison.Ordinal)
+                && domain.IndexOf("..", StringComparison.Ordinal) < 0;
         }
     }
 }

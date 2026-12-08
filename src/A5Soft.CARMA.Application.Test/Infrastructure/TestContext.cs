@@ -7,6 +7,7 @@ using A5Soft.CARMA.Application.Authorization.Identity;
 using A5Soft.CARMA.Application.Background.Events;
 using A5Soft.CARMA.Application.Caching;
 using A5Soft.CARMA.Application.DataPortal;
+using A5Soft.CARMA.Application.Time;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Metadata;
 using A5Soft.CARMA.Domain.Metadata.DataAnnotations;
@@ -93,14 +94,35 @@ namespace A5Soft.CARMA.Application.Tests.Infrastructure
         }
     }
 
+    /// <summary>The app's clock for tests: the time is what the test sets (UTC); the business time zone UTC unless
+    /// given.</summary>
+    public sealed class TestClock : ClockBase
+    {
+        public TestClock(TimeZoneInfo businessTimeZone = null) : base(businessTimeZone ?? TimeZoneInfo.Utc) { }
+
+        public DateTime Current { get; set; } = new DateTime(2026, 12, 5, 12, 0, 0, DateTimeKind.Utc);
+
+        protected override DateTime GetUtcNow() => Current;
+    }
+
     /// <summary>The default client cache with a clock the test moves.</summary>
     public sealed class ClockedClientCache : DefaultClientCache
     {
-        public ClockedClientCache(IAuthenticationStateProvider authentication) : base(authentication) { }
+        public ClockedClientCache(IAuthenticationStateProvider authentication) : this(authentication, new TestClock()) { }
 
-        public DateTime Now { get; set; } = new DateTime(2026, 12, 5, 12, 0, 0, DateTimeKind.Utc);
+        private ClockedClientCache(IAuthenticationStateProvider authentication, TestClock clock)
+            : base(authentication, clock)
+        {
+            Clock = clock;
+        }
 
-        protected override DateTime UtcNow => Now;
+        public TestClock Clock { get; }
+
+        public DateTime Now
+        {
+            get => Clock.Current;
+            set => Clock.Current = value;
+        }
     }
 
     /// <summary>
@@ -136,6 +158,7 @@ namespace A5Soft.CARMA.Application.Tests.Infrastructure
         public IMetadataProvider MetadataProvider { get; }
         public IValidationEngineProvider ValidationProvider { get; }
         public BindingMode BindingMode => BindingMode.WinForms;
+        public IClock Clock => Cache.Clock;
 
         private sealed class NoServices : IServiceProvider
         {

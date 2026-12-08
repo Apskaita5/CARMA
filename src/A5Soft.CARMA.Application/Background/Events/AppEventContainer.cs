@@ -1,5 +1,6 @@
 using A5Soft.CARMA.Application.Background.Hosting;
 using A5Soft.CARMA.Application.Background.Internal;
+using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Events;
 using System;
 using System.Collections.Generic;
@@ -26,14 +27,16 @@ namespace A5Soft.CARMA.Application.Background.Events
         private readonly BackgroundWorkRegistry _registry;
         private readonly IBackgroundScheduler _scheduler;
         private readonly ILogger _logger;
+        private readonly IClock _clock;
         private bool _flushed;
 
 
         internal AppEventContainer(BackgroundWorkRegistry registry, IBackgroundScheduler scheduler,
-            ILogger logger, string tenantId, string userId, Guid sessionId)
+            ILogger logger, IClock clock, string tenantId, string userId, Guid sessionId)
         {
             _registry = registry;
             _scheduler = scheduler;
+            _clock = clock;
             _logger = logger;
             TenantId = tenantId;
             UserId = userId;
@@ -93,7 +96,8 @@ namespace A5Soft.CARMA.Application.Background.Events
             var handlers = _registry.GetHandlers(eventType);
             if (handlers.Count < 1) return;
 
-            var dueUtc = ToUtc(runAtUtc);
+            var nowUtc = DateTime.SpecifyKind(_clock.UtcNow, DateTimeKind.Utc);
+            var dueUtc = ToUtc(runAtUtc, nowUtc);
             var payload = AppEventSerializer.Serialize(appEvent);
             var maxSize = _scheduler.MaxEnvelopeSize;
 
@@ -110,7 +114,7 @@ namespace A5Soft.CARMA.Application.Background.Events
                 // the user only where the handler needs it
                 var envelope = new EventEnvelope(eventKey, handler.Key, TenantId,
                     handler.RunsAsPublishingUser ? UserId : null,
-                    handler.RunsAsPublishingUser ? SessionId : Guid.Empty, CorrelationId, payload);
+                    handler.RunsAsPublishingUser ? SessionId : Guid.Empty, CorrelationId, payload, nowUtc);
 
                 if (maxSize > 0)
                 {
@@ -177,9 +181,9 @@ namespace A5Soft.CARMA.Application.Background.Events
                 "The event container has been flushed: create a new container for another transaction.");
         }
 
-        private static DateTime ToUtc(DateTime? value)
+        private static DateTime ToUtc(DateTime? value, DateTime nowUtc)
         {
-            if (!value.HasValue) return DateTime.UtcNow;
+            if (!value.HasValue) return nowUtc;
 
             switch (value.Value.Kind)
             {

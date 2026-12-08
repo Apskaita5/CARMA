@@ -27,7 +27,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             }
 
             var maxBytes = ruleMetadata.MaxSizeMB * 1024L * 1024L;
-            if (size > maxBytes) return GetLocalizedErrorMessageFor(ToMB(size), ruleMetadata.MaxSizeMB);
+            if (size > maxBytes) return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(ToMB(size), ruleMetadata.MaxSizeMB));
             return null;
         }
 

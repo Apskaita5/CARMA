@@ -52,11 +52,13 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
                         $"non-nullable {neverFails}: make the property nullable, or use a range or sanity rule");
                 }
 
-                foreach (var duplicate in rules.GroupBy(r => r.RuleType).Where(g => g.Count() > 1))
+                // an attribute that may be declared once only (AllowMultiple = false) can be there twice only by being
+                // declared again on an interface or a base class; one that allows multiples may be meant twice
+                foreach (var duplicate in rules.GroupBy(r => r.GetType())
+                    .Where(g => g.Count() > 1 && !AllowsMultiple(g.Key)))
                     context.Report(this, type, property, property.Name,
-                        $"carries rule {duplicate.Key.Name} {duplicate.Count()} times " +
-                        $"({string.Join(", ", duplicate.Select(DomainConventions.GetRuleName))}), e.g. declared again " +
-                        "on an interface or a base class: every one runs, keep one");
+                        $"carries [{DomainConventions.GetRuleName(duplicate.First())}] {duplicate.Count()} times, " +
+                        "declared again on an interface or a base class: every one runs, keep one");
             }
         }
 
@@ -71,6 +73,9 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
                     $"[MethodDescription] on a {(method.IsStatic ? "static" : "non-public")} method, which metadata " +
                     "never reads (public instance methods only)");
         }
+
+        private static bool AllowsMultiple(Type attributeType)
+            => attributeType.GetCustomAttribute<AttributeUsageAttribute>(true)?.AllowMultiple ?? false;
 
         /// <summary>
         /// Gets the name of a value type the required rule can never fail on (every value is meaningful); null if it

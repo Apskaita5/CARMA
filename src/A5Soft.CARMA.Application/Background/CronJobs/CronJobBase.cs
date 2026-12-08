@@ -20,7 +20,7 @@ namespace A5Soft.CARMA.Application.Background.CronJobs
         protected virtual IRetryPolicy RetryPolicy => BackgroundRetry.DefaultPolicy;
 
         /// <inheritdoc />
-        public virtual DateTime? GetRetryTime(int failedAttempts, Exception error)
-            => BackgroundRetry.GetRetryTime(RetryPolicy, failedAttempts);
+        public virtual TimeSpan? GetRetryDelay(int failedAttempts, Exception error)
+            => BackgroundRetry.GetRetryDelay(RetryPolicy, failedAttempts);
     }
 }

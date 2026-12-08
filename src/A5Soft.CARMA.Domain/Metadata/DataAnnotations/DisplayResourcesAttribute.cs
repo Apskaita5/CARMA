@@ -11,7 +11,10 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// <para>Applied at assembly level, once per resource type: <c>[assembly: DisplayResources(typeof(Resources))]</c>.
     /// A key is looked up in the resource types in ascending <see cref="Order"/>, the first entry found wins; so a
     /// plugin declares its own resources first and the host's after them, reusing the host's concepts and overriding
-    /// a host text where it needs to.</para>
+    /// a host text where it needs to. Resource types of the same order are looked up in the order the attributes are
+    /// read, which the compiler does not guarantee: give each its own order.</para>
+    /// <para>Declared per assembly: an assembly does not use another's declarations (a plugin declares the host's
+    /// resource type itself, if it uses the host's texts).</para>
     /// <para>The texts of a member are resolved through the assembly that declares it (for an inherited property,
     /// the assembly of the base type).</para>
     /// <para>The resource type is a generated resource class (resx designer) with a static property of type

@@ -103,18 +103,16 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
             var result = new List<BrokenRule>();
             foreach (var ruleMetadata in _rulesMetadata.EntityValidationRules)
             {
-                if (_rules.TryGetValue(ruleMetadata.RuleType, out var validator))
-                {
-                    var brokenRule = validator.GetValidationResult(
-                        new ValidationContext(instance, EntityMetadata, ruleMetadata));
-                    if (null != brokenRule) result.Add(brokenRule);
-                }
-                else throw new InvalidOperationException(
-                    $"Validation rule of type {ruleMetadata.RuleType.FullName} is not configured.");
+                var brokenRule = CheckEntityRule(instance, ruleMetadata);
+                if (null != brokenRule) result.Add(brokenRule);
             }
 
             return result;
         }
+
+        /// <inheritdoc cref="IValidationEngine.EntityValidationDependsOn" />
+        public bool EntityValidationDependsOn(string propName)
+            => _rulesMetadata.EntityValidationDependsOn(propName);
 
         /// <inheritdoc cref="IValidationEngine.GetAllBrokenRules" />
         public IReadOnlyCollection<BrokenRule> GetAllBrokenRules(object instance)
@@ -218,6 +216,21 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
             return rule;
         }
 
+        // an entity rule reports to the entity: a broken rule naming a property would be taken for that property's
+        // and dropped when the property is checked again
+        private BrokenRule CheckEntityRule(object instance, IRuleMetadata ruleMetadata)
+        {
+            if (!_rules.TryGetValue(ruleMetadata.RuleType, out var validator)) throw new InvalidOperationException(
+                $"Validation rule of type {ruleMetadata.RuleType.FullName} is not configured.");
+
+            var brokenRule = validator.GetValidationResult(new ValidationContext(instance, EntityMetadata, ruleMetadata));
+            if (null != brokenRule && !brokenRule.Property.IsNullOrWhiteSpace()) throw new InvalidOperationException(
+                $"Entity rule {validator.GetType().FullName} on {EntityMetadata.EntityType.FullName} reported a broken " +
+                $"rule for property {brokenRule.Property}: an entity rule reports to the entity (no property).");
+
+            return brokenRule;
+        }
+
         private List<BrokenRule> GetBrokenRulesForProperty(object instance, string propName)
         {
             var result = new List<BrokenRule>();
@@ -234,6 +247,13 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
                 {
                     var brokenRule = validator.GetValidationResult(
                         new ValidationContext(instance, _rulesMetadata.EntityMetadata, rule, propInfo));
+                    // a property rule reports to its property: a result naming none or another one would never be
+                    // cleared by checking the property again (and one naming none would be taken for an entity's)
+                    if (null != brokenRule && !string.Equals(brokenRule.Property, propName, StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Property rule {validator.GetType().FullName} on " +
+                            $"{EntityMetadata.EntityType.FullName}.{propName} reported a broken rule for " +
+                            $"{(brokenRule.Property.IsNullOrWhiteSpace() ? "no property" : "property " + brokenRule.Property)}: " +
+                            "a property rule reports to the property it validates.");
                     if (null != brokenRule) result.Add(brokenRule);
                 }
             }

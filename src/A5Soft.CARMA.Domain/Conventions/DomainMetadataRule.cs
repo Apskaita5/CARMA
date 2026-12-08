@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace A5Soft.CARMA.Domain.Conventions
 {
@@ -17,7 +18,10 @@ namespace A5Soft.CARMA.Domain.Conventions
 
         public void Check(ConventionContext context)
         {
-            foreach (var type in context.MetadataTypes) Validate(context, type, () => DomainConventions.ValidateType(type));
+            // a base type checked here reports its own property shapes: once, not again for every derived type
+            var checkedTypes = new HashSet<Type>(context.MetadataTypes);
+            foreach (var type in context.MetadataTypes)
+                Validate(context, type, () => DomainConventions.ValidateType(type, checkedTypes.Contains));
             foreach (var type in context.EnumTypes) Validate(context, type, () => DomainConventions.ValidateEnum(type));
         }
 

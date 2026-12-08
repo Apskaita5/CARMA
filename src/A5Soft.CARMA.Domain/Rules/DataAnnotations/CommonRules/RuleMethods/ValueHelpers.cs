@@ -28,12 +28,23 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             bool isValid = true;
             if (isKeyReference)
             {
-                if (value is string val) isValid = val.IsValidKey();
-                else if (value is int intVal) isValid = intVal.IsValidKey();
-                else if (value is long longVal) isValid = longVal.IsValidKey();
-                else if (value is Guid guidVal) isValid = guidVal.IsValidKey();
-                else throw new NotSupportedException(
-                    $"Reference key type {value.GetType().FullName} is not supported by {nameof(ValueHelpers)}.");
+                switch (value)
+                {
+                    case string key: isValid = key.IsValidKey(); break;
+                    case IDomainEntityReference reference: isValid = !reference.DomainEntityKey.IsNullOrWhiteSpace(); break;
+                    case Guid key: isValid = key.IsValidKey(); break;
+                    case int key: isValid = key > 0; break;
+                    case long key: isValid = key > 0; break;
+                    case uint key: isValid = key > 0; break;
+                    case ulong key: isValid = key > 0; break;
+                    case short key: isValid = key > 0; break;
+                    case ushort key: isValid = key > 0; break;
+                    case byte key: isValid = key > 0; break;
+                    case sbyte key: isValid = key > 0; break;
+                    default:
+                        throw new NotSupportedException(
+                   $"Reference key type {value.GetType().FullName} is not supported by {nameof(ValueHelpers)}.");
+                }
             }
             else if (value is string val)
             {
@@ -89,6 +100,32 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             }
 
             return isValid;
+        }
+
+        /// <summary>
+        /// Gets whether a property type can hold a key reference (<c>IsKeyReference</c>): a string, an integral
+        /// number, a Guid (or a nullable one of these), or an entity reference (a lookup, an identity).
+        /// </summary>
+        public static bool IsSupportedKeyType(Type type)
+        {
+            if (null == type) return false;
+            type = type.UnwrapNullable();
+            return type == typeof(string) || type == typeof(Guid) || IsIntegral(type)
+                || typeof(IDomainEntityReference).IsAssignableFrom(type);
+        }
+
+        /// <summary>
+        /// Gets the message of a broken rule, refusing a blank one: the rule bases take a blank message for a rule
+        /// that holds, so a missing translation would silently switch the rule off.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">the message is blank</exception>
+        public static string EnsureMessage(object rule, string method, string message)
+        {
+            if (!message.IsNullOrWhiteSpace()) return message;
+
+            throw new InvalidOperationException($"Rule {rule.GetType().FullName}.{method} returned a blank message " +
+                $"for culture '{CultureInfo.CurrentUICulture.Name}': a broken rule needs a message (a blank one would " +
+                "let the value pass).");
         }
 
         /// <summary>
@@ -180,8 +217,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             if (null == value || null == refValue)
             {
                 if (ruleMetadata.NullIsValid) return false;
-                value = NormalizeNull(value, type, propertyMetadata.Name, entityMetadata);
-                refValue = NormalizeNull(refValue, type, refProp.Name, entityMetadata);
+                value = NormalizeNull(value, type);
+                refValue = NormalizeNull(refValue, type);
             }
 
             operands = new RefOperands(type, value, refValue, refProp);
@@ -232,6 +269,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
         public static bool ValuesEqual(RefOperands operands, int digits, StringComparison stringComparison)
         {
             var type = operands.ValueType;
+            if (HasNull(operands)) return null == operands.Value && null == operands.ReferenceValue;
 
             if (type == typeof(string))
                 return string.Equals((string)operands.Value, (string)operands.ReferenceValue, stringComparison);
@@ -266,14 +304,14 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             return x.AccountingRound(digits).CompareTo(y.AccountingRound(digits));
         }
 
-        private static bool IsIntegral(Type type)
+        public static bool IsIntegral(Type type)
             => type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(sbyte)
             || type == typeof(uint) || type == typeof(ulong) || type == typeof(ushort) || type == typeof(byte);
 
-        private static bool IsNumeric(Type type)
+        public static bool IsNumeric(Type type)
         => IsIntegral(type) || type == typeof(decimal) || type == typeof(double) || type == typeof(float);
 
-        private static bool IsDate(Type type)
+        public static bool IsDate(Type type)
             => type == typeof(DateTime) || type == typeof(DateTimeOffset);
 
         private static Type GetUnderlyingType(Type type) => type.UnwrapNullable();
@@ -288,7 +326,7 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             return (decimal)limit;
         }
 
-        private static IPropertyMetadata GetReferenceProperty(this IRefPropertyRuleMetadata ruleMetadata,
+        public static IPropertyMetadata GetReferenceProperty(this IRefPropertyRuleMetadata ruleMetadata,
             IEntityMetadata entityMetadata)
         {
             return entityMetadata.GetPropertyMetadata(ruleMetadata.ReferenceProperty)
@@ -308,20 +346,23 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             return type;
         }
 
-        private static object NormalizeNull(object value, Type type, string propertyName,
-            IEntityMetadata entityMetadata)
+        // a number reads as 0, a string as empty; a date (and any other type) stays null: null equals only null and
+        // has no order (see HasNull)
+        private static object NormalizeNull(object value, Type type)
         {
             if (null != value) return value;
 
             if (IsNumeric(type)) return Activator.CreateInstance(type);   // 0 of the exact type
 
-            if (IsDate(type)) throw new InvalidOperationException(
-                $"Property {entityMetadata.EntityType.Name}.{propertyName} value is null; " +
-                $"date comparison requires a value when null values are not valid.");
-
             if (type == typeof(string)) return string.Empty;
 
-            return null;   // other types: null only equals null
+            return null;
         }
+
+        /// <summary>
+        /// Gets a value indicating whether an operand is null (a date not set, where nulls are not valid): such
+        /// operands are equal only when both are null, and cannot be ordered.
+        /// </summary>
+        public static bool HasNull(RefOperands operands) => null == operands.Value || null == operands.ReferenceValue;
     }
 }

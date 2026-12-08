@@ -9,11 +9,6 @@ namespace A5Soft.CARMA.Domain.Math
     public static class Extensions
     {
         private static readonly double doubleRoundLimit = 1e16d;
-        // This table is required for the Round function which can specify the number of digits to round to
-        private static readonly double[] roundPower10Double = new double[] {
-            1E0, 1E1, 1E2, 1E3, 1E4, 1E5, 1E6, 1E7, 1E8,
-            1E9, 1E10, 1E11, 1E12, 1E13, 1E14, 1E15
-        };
 
 
         /// <summary>
@@ -22,8 +17,14 @@ namespace A5Soft.CARMA.Domain.Math
         /// <param name="value">the value to round</param>
         /// <param name="digits">the rounding order</param>
         /// <exception cref="ArgumentOutOfRangeException">Round order should be between 0 and 15.</exception>
-        /// <remarks>Implements custom AwayFromZero rounding for double values.
-        /// Used for consistent rounding behaviour.</remarks>
+        /// <remarks>
+        /// <para>AwayFromZero rounding of the value as the decimal it reads as (15 significant digits), the same as
+        /// the decimal overload: 1.005 rounds to 1.01, although the double stored is 1.00499999…. A value of 1e16 or
+        /// more has no decimals left and is returned as it is.</para>
+        /// <para>A double is binary: most decimal fractions are stored approximately, sums drift (0.1 + 0.2 is not
+        /// 0.3), and digits beyond the 15th are noise. Use decimal for money, quantities and anything else compared,
+        /// summed or stored by its decimal digits; double only for measurements and scientific values.</para>
+        /// </remarks>
         /// <exception cref="ArgumentException">When parameter is <see cref="double.IsNaN"/>
         /// or <see cref="double.IsInfinity"/></exception>
         [DebuggerHidden]
@@ -37,21 +38,12 @@ namespace A5Soft.CARMA.Domain.Math
             if (double.IsNaN(value) || double.IsInfinity(value))
                 throw new ArgumentException("Parameter is not a number or infinity.", nameof(value));
 
-            var sign = System.Math.Sign(value);
-            value = System.Math.Abs(value);
+            // beyond the limit a double has no decimals left to round
+            if (System.Math.Abs(value) >= doubleRoundLimit) return value;
 
-            if (value < doubleRoundLimit)
-            {
-                value *= roundPower10Double[digits];
-                var floor = System.Math.Floor(value);
-                if ((floor + 0.5).GreaterThan(value))
-                {
-                    return sign * floor / roundPower10Double[digits];
-                }
-                return sign * (floor + 1.0) / roundPower10Double[digits];
-            }
-
-            return sign * value;
+            // rounded as the decimal it reads as: the conversion keeps 15 significant digits, so 1.005 (stored as
+            // 1.00499999…) rounds to 1.01, as the decimal overload and a user expect
+            return (double)decimal.Round((decimal)value, digits, MidpointRounding.AwayFromZero);
         }
 
         /// <summary>

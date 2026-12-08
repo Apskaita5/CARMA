@@ -31,7 +31,7 @@ namespace A5Soft.CARMA.Domain
         [DebuggerStepThrough]
         public static bool IsNullOrWhiteSpace(this string value)
         {
-            return (null == value || string.IsNullOrEmpty(value.Trim()));
+            return string.IsNullOrWhiteSpace(value);   // the same white space as Trim, without allocating
         }
 
         /// <summary>

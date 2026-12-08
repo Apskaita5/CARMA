@@ -60,6 +60,9 @@ namespace A5Soft.CARMA.Application
         public BindingMode BindingMode => _domain.BindingMode;
 
         /// <inheritdoc />
+        public IClock Clock => _domain.Clock;
+
+        /// <inheritdoc />
         public IAuthorizationProvider AuthorizationProvider { get; }
 
         /// <inheritdoc />

@@ -5,6 +5,8 @@ namespace A5Soft.CARMA.Domain.IoC
     /// <summary>
     /// Information about an unmanaged assembly that is required for the app or plugin project (assembly).
     /// </summary>
+    /// <remarks>The path is the app's: a constant relative to the app's folder, never taken from user input or
+    /// editable configuration (a library loaded from a path someone else can choose runs their code).</remarks>
     public sealed class UnmanagedAssemblyDescriptor
     {
         /// <summary>

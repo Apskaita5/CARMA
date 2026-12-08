@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using A5Soft.CARMA.Application.Time;
 using A5Soft.CARMA.Domain;
 using A5Soft.CARMA.Domain.Metadata;
 using A5Soft.CARMA.Domain.Rules;
@@ -22,6 +23,9 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
         public IValidationEngineProvider ValidationProvider => this;
 
         public BindingMode BindingMode => BindingMode.WinForms;
+
+        // the samples are never validated: the time only fills what a constructor may stamp
+        public IClock Clock { get; } = new DefaultClock();
 
         public IValidationEngine GetValidationEngine(Type entityType)
             => new NoRulesEngine(MetadataProvider.GetEntityMetadata(entityType));
@@ -47,6 +51,8 @@ namespace A5Soft.CARMA.Application.Conventions.Rules
             public IReadOnlyCollection<BrokenRule> GetBrokenRules(object instance) => None;
 
             public IReadOnlyCollection<BrokenRule> GetAllBrokenRules(object instance) => None;
+
+            public bool EntityValidationDependsOn(string propName) => false;
 
             public HashSet<string> GetDependentPropertyNames(string propName) => new HashSet<string>();
 

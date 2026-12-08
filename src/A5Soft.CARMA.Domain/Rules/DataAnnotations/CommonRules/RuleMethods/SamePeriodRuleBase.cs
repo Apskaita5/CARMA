@@ -4,7 +4,9 @@ using System;
 namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
 {
     /// <summary>
-    /// Default implementation of a same period (as another date property) rule.
+    /// Default implementation of a same period (as another date property) rule. The app tells where a (fiscal) year
+    /// and a week begin (<see cref="GetFirstMonthOfYear"/>, <see cref="GetFirstDayOfWeek"/>), e.g. from the tenant's
+    /// settings: the rule is scoped, so the implementation may take scoped services.
     /// </summary>
     public abstract class SamePeriodRuleBase : PropertyValidationRuleBase<ISamePeriodRuleMetadata>,
         ISamePeriodRule
@@ -33,11 +35,35 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             var refDate = ToBusinessDate(refProp.GetValue(instance), refProp, entityMetadata);
             if (!date.HasValue || !refDate.HasValue) return null;
 
-            if (GetPeriodStart(date.Value, ruleMetadata) == GetPeriodStart(refDate.Value, ruleMetadata)) return null;
+            var firstMonthOfYear = GetFirstMonthOfYear(instance, entityMetadata);
+            if (firstMonthOfYear < 1 || firstMonthOfYear > 12) throw new InvalidOperationException(
+                $"{GetType().FullName}.{nameof(GetFirstMonthOfYear)} returned {firstMonthOfYear}: must be from 1 to 12.");
+            var firstDayOfWeek = GetFirstDayOfWeek(instance, entityMetadata);
 
-            return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), refProp.GetDisplayName(),
-                ruleMetadata.Period);
+            if (GetPeriodStart(date.Value, ruleMetadata.Period, firstMonthOfYear, firstDayOfWeek)
+                == GetPeriodStart(refDate.Value, ruleMetadata.Period, firstMonthOfYear, firstDayOfWeek)) return null;
+
+            return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), refProp.GetDisplayName(),
+                ruleMetadata.Period));
         }
+
+        /// <summary>
+        /// Implement this method to get the first month (1-12) of the (fiscal) year, for <see cref="DatePeriod.Quarter"/>,
+        /// <see cref="DatePeriod.HalfYear"/> and <see cref="DatePeriod.Year"/>: 1 for a calendar year.
+        /// </summary>
+        /// <param name="instance">the entity validated, e.g. for a fiscal year per company</param>
+        /// <param name="entityMetadata">the metadata of the entity</param>
+        /// <returns>the first month of the year, from 1 to 12</returns>
+        protected abstract int GetFirstMonthOfYear(object instance, IEntityMetadata entityMetadata);
+
+        /// <summary>
+        /// Implement this method to get the first day of a week, for <see cref="DatePeriod.Week"/>: Monday as ISO 8601.
+        /// </summary>
+        /// <param name="instance">the entity validated</param>
+        /// <param name="entityMetadata">the metadata of the entity</param>
+        /// <returns>the first day of a week</returns>
+        protected abstract DayOfWeek GetFirstDayOfWeek(object instance, IEntityMetadata entityMetadata);
 
         /// <summary>
         /// Implement this method to get a localized error message for current culture.
@@ -78,9 +104,6 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
             }
         }
 
-
-        private static DateTime GetPeriodStart(DateTime date, ISamePeriodRuleMetadata ruleMetadata)
-            => GetPeriodStart(date, ruleMetadata.Period, ruleMetadata.FirstMonthOfYear, ruleMetadata.FirstDayOfWeek);
 
         private static DateTime GetYearPartStart(DateTime date, int firstMonthOfYear, int months)
         {

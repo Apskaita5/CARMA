@@ -41,6 +41,70 @@ namespace A5Soft.CARMA.Domain.Orm
         /// Converts the primitive key value to <see cref="DomainEntityIdentity{T}"/>
         /// </summary>
         /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a <see cref="DomainEntityIdentity{T}"/> for the key value; null for none or zero</returns>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static DomainEntityIdentity<T> ToIdentity<T>(this uint? key)
+        {
+            if (key.HasValue && key.Value > 0) return
+                new DomainEntityIdentity<T>(key.Value.ToString(CultureInfo.InvariantCulture));
+            return null;
+        }
+
+        /// <summary>
+        /// Converts the primitive key value to <see cref="DomainEntityIdentity{T}"/>
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a <see cref="DomainEntityIdentity{T}"/> for the key value; null for none or zero</returns>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static DomainEntityIdentity<T> ToIdentity<T>(this ulong? key)
+        {
+            if (key.HasValue && key.Value > 0) return
+                new DomainEntityIdentity<T>(key.Value.ToString(CultureInfo.InvariantCulture));
+            return null;
+        }
+
+        /// <summary>
+        /// Converts the primitive key value to <see cref="DomainEntityIdentity{T}"/>
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a <see cref="DomainEntityIdentity{T}"/> for the key value; null for zero (or less)</returns>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static DomainEntityIdentity<T> ToIdentity<T>(this int key) => ((int?)key).ToIdentity<T>();
+
+        /// <summary>
+        /// Converts the primitive key value to <see cref="DomainEntityIdentity{T}"/>
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a <see cref="DomainEntityIdentity{T}"/> for the key value; null for zero (or less)</returns>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static DomainEntityIdentity<T> ToIdentity<T>(this long key) => ((long?)key).ToIdentity<T>();
+
+        /// <summary>
+        /// Converts the primitive key value to <see cref="DomainEntityIdentity{T}"/>
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a <see cref="DomainEntityIdentity{T}"/> for the key value; null for zero (or less)</returns>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static DomainEntityIdentity<T> ToIdentity<T>(this uint key) => ((uint?)key).ToIdentity<T>();
+
+        /// <summary>
+        /// Converts the primitive key value to <see cref="DomainEntityIdentity{T}"/>
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a <see cref="DomainEntityIdentity{T}"/> for the key value; null for zero (or less)</returns>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static DomainEntityIdentity<T> ToIdentity<T>(this ulong key) => ((ulong?)key).ToIdentity<T>();
+
+        /// <summary>
+        /// Converts the primitive key value to <see cref="DomainEntityIdentity{T}"/>
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
         /// <returns>a <see cref="DomainEntityIdentity{T}"/> for the key value</returns>
         [DebuggerHidden]
         [DebuggerStepThrough]
@@ -89,7 +153,7 @@ namespace A5Soft.CARMA.Domain.Orm
         {
             if (null == identity) throw new ArgumentNullException(nameof(identity));
 
-            if (!int.TryParse(identity.Key, NumberStyles.Any, CultureInfo.InvariantCulture, out var result))
+            if (!int.TryParse(identity.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var result))
                 throw new ArgumentException($"Key value {identity.Key} is not an integer.", nameof(identity));
 
             if (result < 1)
@@ -109,7 +173,7 @@ namespace A5Soft.CARMA.Domain.Orm
         {
             if (null == identity || identity.Key.IsNullOrWhiteSpace()) return null;
 
-            if (!int.TryParse(identity.Key, NumberStyles.Any, CultureInfo.InvariantCulture, out var result))
+            if (!int.TryParse(identity.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var result))
                 throw new ArgumentException($"Key value {identity.Key} is not an integer.", nameof(identity));
 
             if (result < 1) return null;
@@ -128,7 +192,7 @@ namespace A5Soft.CARMA.Domain.Orm
         {
             if (null == identity) throw new ArgumentNullException(nameof(identity));
 
-            if (!long.TryParse(identity.Key, NumberStyles.Any, CultureInfo.InvariantCulture, out var result))
+            if (!long.TryParse(identity.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var result))
                 throw new ArgumentException($"Key value {identity.Key} is not a int64.", nameof(identity));
             if (result < 1)
                 throw new ArgumentException($"int64 key value {result} is out of range.", nameof(identity));
@@ -147,8 +211,88 @@ namespace A5Soft.CARMA.Domain.Orm
         {
             if (null == identity || identity.Key.IsNullOrWhiteSpace()) return null;
 
-            if (!long.TryParse(identity.Key, NumberStyles.Any, CultureInfo.InvariantCulture, out var result))
+            if (!long.TryParse(identity.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var result))
                 throw new ArgumentException($"Key value {identity.Key} is not a int64.", nameof(identity));
+
+            if (result < 1) return null;
+
+            return result;
+        }
+
+        /// <summary>
+        /// Converts the <see cref="DomainEntityIdentity{T}"/> to a primitive key value used by a database.
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a primitive key value for a database</returns>
+        /// <exception cref="ArgumentException">the key is not a positive uint32 (digits only)</exception>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static uint AsUInt<T>(this DomainEntityIdentity<T> identity)
+        {
+            if (null == identity) throw new ArgumentNullException(nameof(identity));
+
+            if (!uint.TryParse(identity.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var result))
+                throw new ArgumentException($"Key value {identity.Key} is not a uint32.", nameof(identity));
+            if (result < 1)
+                throw new ArgumentException($"uint32 key value {result} is out of range.", nameof(identity));
+
+            return result;
+        }
+
+        /// <summary>
+        /// Converts the <see cref="DomainEntityIdentity{T}"/> to a primitive key value used by a database.
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a primitive key value for a database; null for none or zero</returns>
+        /// <exception cref="ArgumentException">the key is not a uint32 (digits only)</exception>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static uint? AsNullableUInt<T>(this DomainEntityIdentity<T> identity)
+        {
+            if (null == identity || identity.Key.IsNullOrWhiteSpace()) return null;
+
+            if (!uint.TryParse(identity.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var result))
+                throw new ArgumentException($"Key value {identity.Key} is not a uint32.", nameof(identity));
+
+            if (result < 1) return null;
+
+            return result;
+        }
+
+        /// <summary>
+        /// Converts the <see cref="DomainEntityIdentity{T}"/> to a primitive key value used by a database.
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a primitive key value for a database</returns>
+        /// <exception cref="ArgumentException">the key is not a positive uint64 (digits only)</exception>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static ulong AsULong<T>(this DomainEntityIdentity<T> identity)
+        {
+            if (null == identity) throw new ArgumentNullException(nameof(identity));
+
+            if (!ulong.TryParse(identity.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var result))
+                throw new ArgumentException($"Key value {identity.Key} is not a uint64.", nameof(identity));
+            if (result < 1)
+                throw new ArgumentException($"uint64 key value {result} is out of range.", nameof(identity));
+
+            return result;
+        }
+
+        /// <summary>
+        /// Converts the <see cref="DomainEntityIdentity{T}"/> to a primitive key value used by a database.
+        /// </summary>
+        /// <typeparam name="T">a type of the <see cref="DomainEntity{T}"/> that the key is meant to identify</typeparam>
+        /// <returns>a primitive key value for a database; null for none or zero</returns>
+        /// <exception cref="ArgumentException">the key is not a uint64 (digits only)</exception>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static ulong? AsNullableULong<T>(this DomainEntityIdentity<T> identity)
+        {
+            if (null == identity || identity.Key.IsNullOrWhiteSpace()) return null;
+
+            if (!ulong.TryParse(identity.Key, NumberStyles.None, CultureInfo.InvariantCulture, out var result))
+                throw new ArgumentException($"Key value {identity.Key} is not a uint64.", nameof(identity));
 
             if (result < 1) return null;
 
@@ -249,7 +393,51 @@ namespace A5Soft.CARMA.Domain.Orm
         /// <summary>
         /// Gets a value indicating whether the value is a (potentially) valid primary key.
         /// </summary>
-        /// <param name="value"></param> 
+        /// <param name="value">the key value</param>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static bool IsValidKey(this uint value)
+        {
+            return value > 0;
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the value is a (potentially) valid primary key.
+        /// </summary>
+        /// <param name="value">the key value</param>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static bool IsValidKey(this uint? value)
+        {
+            return value.HasValue && value.Value > 0;
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the value is a (potentially) valid primary key.
+        /// </summary>
+        /// <param name="value">the key value</param>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static bool IsValidKey(this ulong value)
+        {
+            return value > 0;
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the value is a (potentially) valid primary key.
+        /// </summary>
+        /// <param name="value">the key value</param>
+        [DebuggerHidden]
+        [DebuggerStepThrough]
+        public static bool IsValidKey(this ulong? value)
+        {
+            return value.HasValue && value.Value > 0;
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether the value is a (potentially) valid primary key.
+        /// </summary>
+        /// <param name="value"></param>
         [DebuggerHidden]
         [DebuggerStepThrough]
         public static bool IsValidKey(this Guid value)

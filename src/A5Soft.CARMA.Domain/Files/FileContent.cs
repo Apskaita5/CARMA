@@ -7,6 +7,10 @@ namespace A5Soft.CARMA.Domain.Files
     /// A container class for file data and metadata.
     /// </summary>
     /// <remarks>
+    /// <para>The file name and the content type come from the client and are untrusted: never use the file name as
+    /// a path (store under a name of the app's own; <c>Path.GetFileName</c> at the very least), and check the size and
+    /// the type of the content itself on the server: [MaxFileSize] and [FileExtension] check property values a client
+    /// sets, not the stream.</para>
     /// <para>A file crosses the data portal upstream only (client to server). A use case whose result is a file (a
     /// download) returns it as such; a file nested in a result is written as null.</para>
     /// <para>So a FileContent property of a domain object (or a DTO) is an upload: a repository never loads it, and a

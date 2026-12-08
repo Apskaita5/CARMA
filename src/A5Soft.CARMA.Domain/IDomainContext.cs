@@ -26,5 +26,11 @@ namespace A5Soft.CARMA.Domain
         /// each property in range should be raised.
         /// </summary>
         BindingMode BindingMode { get; }
+
+        /// <summary>
+        /// Gets the app's clock: the current time and the business time zone. Use it instead of
+        /// <see cref="System.DateTime.Now"/>, <see cref="System.DateTime.Today"/> or <see cref="System.DateTime.UtcNow"/>.
+        /// </summary>
+        IClock Clock { get; }
     }
 }

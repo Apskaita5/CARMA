@@ -8,8 +8,9 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules
     /// </summary>
     /// <remarks>
     /// <para>"Set" as for <see cref="RequiredAttribute"/>: not null, not a blank string, not a number that rounds to
-    /// zero (a negative one is set), not an empty Guid; for a key reference (<see cref="IsKeyReference"/>) a valid
-    /// key. To require exactly one of the two, add <see cref="AtLeastOneRequiredAttribute"/> too.</para>
+    /// zero (a negative one is set), not a default DateTime; for a key reference (<see cref="IsKeyReference"/>) a
+    /// valid key (so an empty Guid is set unless it is a key reference).
+    /// To require exactly one of the two, add <see cref="AtLeastOneRequiredAttribute"/> too.</para>
     /// <para>Reported on this property; re-checked when the other one changes.</para>
     /// </remarks>
     [AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]

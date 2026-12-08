@@ -28,7 +28,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations.CommonRules.RuleMethods
                 ruleMetadata.AllowNegative, ruleMetadata.SignificantDigits, false))
                 return null;
 
-            return GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), otherProp.GetDisplayName());
+            return ValueHelpers.EnsureMessage(this, nameof(GetLocalizedErrorMessageFor),
+                GetLocalizedErrorMessageFor(propertyMetadata.GetDisplayName(), otherProp.GetDisplayName()));
         }
 
         /// <summary>
