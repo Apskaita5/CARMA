@@ -215,7 +215,8 @@ namespace A5Soft.CARMA.Domain.Tests
 
         [Theory]
         [InlineData(BindingMode.WinForms, new[] { "Changed:" })]
-        [InlineData(BindingMode.Wpf, new[] { "Changed:Name", "Changed:Qty", "Changed:Note" })]
+        [InlineData(BindingMode.Wpf, new[] { "Changed:Name", "Changed:Qty", "Changed:Note", "Changed:IsValid",
+            "Changed:IsSavable", "Changed:HasWarnings" })]
         public void CheckRules_RaisesByBindingMode(BindingMode mode, string[] expected)
         {
             var line = new OrderLine(new DomainTestContext(mode)) { NotifyPropertyChangedEnabled = true };
@@ -302,6 +303,73 @@ namespace A5Soft.CARMA.Domain.Tests
             Assert.Equal("Name required", info[nameof(OrderLine.Name)]);
             Assert.Equal(string.Empty, info[nameof(OrderLine.Note)]);
             Assert.Equal(string.Empty, info["Unknown"]);
+        }
+
+        [Fact]
+        public void IDataErrorInfo_ValidObject_Empty()
+        {
+            var line = TestData.NewLine(_context);
+            line.CheckRules();
+            var info = (IDataErrorInfo)line;
+
+            Assert.True(line.IsSelfValid);
+            Assert.Equal(string.Empty, info.Error);
+            Assert.Equal(string.Empty, info[nameof(OrderLine.Name)]);
+            Assert.Equal(string.Empty, info[null]);
+        }
+
+        [Fact]
+        public void IDataErrorInfo_WarningOnly_Empty()
+        {
+            var line = TestData.NewLine(_context, note: "");
+            line.CheckRules();
+            var info = (IDataErrorInfo)line;
+
+            Assert.True(line.HasSelfWarnings);
+            Assert.Equal(string.Empty, info.Error);
+            Assert.Equal(string.Empty, info[nameof(OrderLine.Note)]);
+        }
+
+        // B111: LockedProperties read on every check; null is no locked properties
+        [Fact]
+        public void LockedProperties_Null_NothingLocked()
+        {
+            var target = new NullLocked(_context);
+
+            target.Name = "x";
+
+            Assert.Equal("x", target.Name);
+            Assert.True(target.CanWriteProperty(nameof(NullLocked.Name)));
+        }
+
+        [Fact]
+        public void LockedProperties_ChangingWithState_ReadOnEveryCheck()
+        {
+            var target = new NullLocked(_context);
+            target.Name = "a";
+            target.Lock = true;
+            target.Name = "b";
+            var locked = target.Name;
+            target.Lock = false;
+            target.Name = "c";
+
+            Assert.Equal("a", locked);
+            Assert.Equal("c", target.Name);
+        }
+
+        private sealed class NullLocked : DomainObject<NullLocked>
+        {
+            private string _name;
+
+            public NullLocked(IDomainContext context) : base(context) { }
+
+            [System.ComponentModel.Browsable(false)]
+            [A5Soft.CARMA.Domain.Metadata.DataAnnotations.IgnorePropertyMetadata]
+            public bool Lock { get; set; }
+
+            public string Name { get => _name; set => SetPropertyValue(ref _name, value); }
+
+            public override string[] LockedProperties => Lock ? new[] { nameof(Name) } : null;
         }
 
         [Fact]

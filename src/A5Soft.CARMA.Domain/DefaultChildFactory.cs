@@ -13,6 +13,9 @@ namespace A5Soft.CARMA.Domain
     /// <typeparam name="TChild">a type of the child items that the factory can create</typeparam>
     public class DefaultChildFactory<TChild> : IChildFactory<TChild>
     {
+        // found once per child type: the factory is immutable, so one instance serves every list
+        private static readonly Lazy<IChildFactory<TChild>> _shared =
+            new Lazy<IChildFactory<TChild>>(NewOrNull);
         private readonly ConstructorInfo _constructor;
         private readonly bool _takesContext;
 
@@ -66,9 +69,16 @@ namespace A5Soft.CARMA.Domain
 
 
         /// <summary>
+        /// Gets the factory of TChild, found once per type and shared (the factory is immutable and thread safe); null if
+        /// TChild has neither an IDomainContext nor an empty constructor.
+        /// </summary>
+        public static IChildFactory<TChild> Shared => _shared.Value;
+
+        /// <summary>
         /// if TChild has either an IDomainContext or an empty constructor returns
         /// a new <see cref="IChildFactory{TChild}"/> instance; otherwise returns null
         /// </summary>
+        /// <remarks>Looks up the constructors each time it is called; <see cref="Shared"/> looks them up once.</remarks>
         public static IChildFactory<TChild> NewOrNull()
         {
             var constructor = GetConstructorInfo(out var takesContext);

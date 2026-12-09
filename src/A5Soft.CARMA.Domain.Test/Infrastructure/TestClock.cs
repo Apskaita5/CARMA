@@ -13,6 +13,13 @@ namespace A5Soft.CARMA.Domain.Tests.Infrastructure
             BusinessTimeZone = businessTimeZone ?? TimeZoneInfo.Utc;
         }
 
+        /// <summary>
+        /// A clock in a time zone given by its IANA id (e.g. Europe/Vilnius), or by its Windows id where the IANA id
+        /// is not known (Windows on .NET 5).
+        /// </summary>
+        public TestClock(string ianaTimeZoneId, string windowsTimeZoneId) : this(FindTimeZone(ianaTimeZoneId, windowsTimeZoneId)) { }
+
+
         public DateTime Current { get; set; } = new DateTime(2026, 12, 5, 12, 0, 0, DateTimeKind.Utc);
 
         public DateTime UtcNow => DateTime.SpecifyKind(Current, DateTimeKind.Utc);
@@ -32,5 +39,22 @@ namespace A5Soft.CARMA.Domain.Tests.Infrastructure
 
         public (DateTime FromUtc, DateTime ToUtc) GetUtcRange(DateTime businessDate)
             => (ToUtc(businessDate.Date), ToUtc(businessDate.Date.AddDays(1)));
+
+        /// <summary>
+        /// Vilnius time (EET/EEST), as the daylight saving cases use.
+        /// </summary>
+        public static TestClock Vilnius() => new TestClock("Europe/Vilnius", "FLE Standard Time");
+
+        private static TimeZoneInfo FindTimeZone(string ianaId, string windowsId)
+        {
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById(ianaId);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById(windowsId);
+            }
+        }
     }
 }

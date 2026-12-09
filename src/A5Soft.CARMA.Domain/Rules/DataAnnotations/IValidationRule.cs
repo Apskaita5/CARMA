@@ -14,6 +14,11 @@
     /// </para>
     /// <para>Whatever the lifetime, an implementation is stateless (no fields that change after construction) and
     /// thread safe.</para>
+    /// <para>A rule does no I/O: it takes no repository, use case or other service that reads a database or calls a
+    /// server. Rules run synchronously on every property change: one that reads a database blocks the GUI, and on a
+    /// server runs once per property per request. What a rule needs comes from the object (e.g. a lookup property),
+    /// or from a service holding data loaded beforehand (e.g. a scoped settings service); a check that needs the
+    /// database (e.g. a unique code) belongs to the use case or the repository.</para>
     /// <para>The framework's common rules (<c>CommonRules.RuleMethods</c>) are abstract: the app derives each
     /// one it uses and supplies the localized messages, for the current UI culture at the time of the call. A message
     /// is never blank: a broken common rule with a blank message throws, naming the rule and the culture.</para>

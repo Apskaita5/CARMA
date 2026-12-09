@@ -533,7 +533,9 @@ namespace A5Soft.CARMA.Domain.Tests
             order.ChangedMany(nameof(Order.Name), nameof(Order.Amount));
 
             Assert.True(order.IsDirty);
-            Assert.Equal(new[] { "Changed:Name", "Changed:Amount" }, events.All);
+            // in WPF mode the state that changed too (B103)
+            Assert.Equal(new[] { "Changed:Name", "Changed:Amount", "Changed:IsDirty", "Changed:IsSavable" },
+                events.All);
         }
 
         [Fact]

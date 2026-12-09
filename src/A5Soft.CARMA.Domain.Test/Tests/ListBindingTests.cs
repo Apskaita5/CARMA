@@ -65,6 +65,8 @@ namespace A5Soft.CARMA.Domain.Tests
             var wpf = new DomainBindingList<OrderLine>(new DomainTestContext(BindingMode.Wpf));
             var winFormsEvents = new EventRecorder(winForms);
             var wpfEvents = new EventRecorder(wpf);
+            var winFormsState = new ListStateRecorder<OrderLine>(winForms);
+            var wpfState = new ListStateRecorder<OrderLine>(wpf);
 
             foreach (var list in new[] { winForms, wpf })
             {
@@ -79,6 +81,11 @@ namespace A5Soft.CARMA.Domain.Tests
             Assert.Empty(winFormsEvents.Of("Collection"));
             Assert.Equal(new[] { "Collection:Add", "Collection:Add", "Collection:Replace", "Collection:Move",
                 "Collection:Remove", "Collection:Reset" }, wpfEvents.Of("Collection"));
+            // the bookkeeping done at every event of each kind, in both modes
+            Assert.Empty(winFormsState.Violations);
+            Assert.Empty(wpfState.Violations);
+            Assert.Equal(new[] { "List:ItemAdded", "List:ItemAdded", "List:ItemChanged", "Child:Replace",
+                "List:ItemMoved", "Removing", "List:ItemDeleted", "Removing", "List:Reset" }, winFormsState.Events);
         }
 
         [Fact]

@@ -49,6 +49,37 @@ namespace A5Soft.CARMA.Domain.Tests
             Assert.Throws<InvalidOperationException>(() => new DefaultChildFactory<NoUsableConstructor>());
         }
 
+        // B107: the constructors are looked up once per child type, not for every list
+        [Fact]
+        public void Shared_OneInstancePerType_EveryListGetsIt()
+        {
+            var first = new DomainBindingList<OrderLine>(_context);
+            var second = new DomainBindingList<OrderLine>(_context);
+
+            Assert.NotNull(DefaultChildFactory<OrderLine>.Shared);
+            Assert.Same(DefaultChildFactory<OrderLine>.Shared, DefaultChildFactory<OrderLine>.Shared);
+            Assert.Same(DefaultChildFactory<OrderLine>.Shared, first.ChildFactory);
+            Assert.Same(first.ChildFactory, second.ChildFactory);
+            Assert.NotSame(DefaultChildFactory<OrderLine>.NewOrNull(), DefaultChildFactory<OrderLine>.NewOrNull());
+        }
+
+        [Fact]
+        public void Shared_NoUsableConstructor_Null()
+        {
+            Assert.Null(DefaultChildFactory<NoUsableConstructor>.Shared);
+        }
+
+        [Fact]
+        public void Shared_ConcurrentFirstUse_OneInstance()
+        {
+            var factories = new IChildFactory<MultiCtor>[16];
+
+            System.Threading.Tasks.Parallel.For(0, factories.Length,
+                i => factories[i] = DefaultChildFactory<MultiCtor>.Shared);
+
+            Assert.All(factories, f => Assert.Same(factories[0], f));
+        }
+
         [Fact]
         public void CreateNew_ContextRequiredButNull_Throws()
         {

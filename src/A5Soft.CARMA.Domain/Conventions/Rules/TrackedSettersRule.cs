@@ -37,6 +37,16 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
         {
             "ApplyValue", "PropertyHasChanged", "PropertiesHaveChanged", "MarkDirty"
         };
+        // the suspensions, disposed to end them
+        private static readonly HashSet<string> Suspensions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "SuspendValidation", "SuspendBindings"
+        };
+        // the value types rounded by a value setter's digits
+        private static readonly HashSet<Type> Rounded = new HashSet<Type>
+        {
+            typeof(decimal), typeof(double), typeof(float)
+        };
 
 
         public string Name => CarmaRules.TrackedSetters;
@@ -59,7 +69,76 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
 
                     CheckSetter(context, type, property, setter);
                 }
+
+                CheckSuspensions(context, type);
             }
+        }
+
+        // every suspension a method of the type begins is disposed in a finally block (or returned to the caller)
+        private void CheckSuspensions(ConventionContext context, Type type)
+        {
+            const BindingFlags declared = DeclaredInstance | BindingFlags.Static;
+
+            foreach (var method in type.GetMethods(declared).Cast<MethodBase>().Concat(type.GetConstructors(declared)))
+            {
+                if (method.IsAbstract) continue;
+                var instructions = ILReader.Read(method);
+
+                for (var i = 0; i < instructions.Count; i++)
+                {
+                    if (!instructions[i].IsCall) continue;
+                    var called = ILReader.ResolveMethod(method, instructions[i]) as MethodInfo;
+                    if (null == called || !Suspensions.Contains(called.Name) || !IsFrameworkDeclared(called)
+                        || called.ReturnType != typeof(IDisposable)) continue;
+
+                    // returned: the caller's to dispose
+                    if (i + 1 < instructions.Count && instructions[i + 1].OpCode == OpCodes.Ret) continue;
+
+                    var local = i + 1 < instructions.Count ? StoredLocal(instructions[i + 1]) : null;
+                    if (null != local && IsDisposedInFinally(method, instructions, local.Value)) continue;
+
+                    context.Report(this, type, method, method.Name, $"does not dispose the result of " +
+                        $"{called.Name}() in a finally block: use a using statement, or the object is left without " +
+                        $"{(called.Name == "SuspendValidation" ? "validation" : "notifications")} when anything throws",
+                        ConventionSeverity.Warning);
+                }
+            }
+        }
+
+        // a finally block loads the local and calls Dispose
+        private static bool IsDisposedInFinally(MethodBase method, IReadOnlyList<ILInstruction> instructions, int local)
+        {
+            var clauses = method.GetMethodBody()?.ExceptionHandlingClauses;
+            if (null == clauses) return false;
+
+            foreach (var clause in clauses.Where(c => c.Flags == ExceptionHandlingClauseOptions.Finally))
+            {
+                var handler = instructions.Where(x => x.Offset >= clause.HandlerOffset
+                    && x.Offset < clause.HandlerOffset + clause.HandlerLength).ToList();
+                if (handler.Any(x => LoadedLocal(x) == local) && handler.Any(x => x.IsCall
+                    && ILReader.ResolveMethod(method, x)?.Name == nameof(IDisposable.Dispose))) return true;
+            }
+            return false;
+        }
+
+        private static int? StoredLocal(ILInstruction instruction)
+        {
+            if (instruction.OpCode == OpCodes.Stloc_0) return 0;
+            if (instruction.OpCode == OpCodes.Stloc_1) return 1;
+            if (instruction.OpCode == OpCodes.Stloc_2) return 2;
+            if (instruction.OpCode == OpCodes.Stloc_3) return 3;
+            if (instruction.OpCode == OpCodes.Stloc_S || instruction.OpCode == OpCodes.Stloc) return instruction.Operand;
+            return null;
+        }
+
+        private static int? LoadedLocal(ILInstruction instruction)
+        {
+            if (instruction.OpCode == OpCodes.Ldloc_0) return 0;
+            if (instruction.OpCode == OpCodes.Ldloc_1) return 1;
+            if (instruction.OpCode == OpCodes.Ldloc_2) return 2;
+            if (instruction.OpCode == OpCodes.Ldloc_3) return 3;
+            if (instruction.OpCode == OpCodes.Ldloc_S || instruction.OpCode == OpCodes.Ldloc) return instruction.Operand;
+            return null;
         }
 
         private void CheckSetter(ConventionContext context, Type type, PropertyInfo property, MethodInfo setter)
@@ -104,6 +183,13 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
                     else if (valueType.IsLookup()) context.Report(this, type, property, property.Name,
                         $"sets a lookup ({valueType.Name}) by {called.Name}: set it by SetLookupPropertyValue, which " +
                         "compares lookups by the entity they reference");
+                    else if (called.Name == "SetObjectPropertyValue" && valueType.IsGenericType
+                        && valueType.GetGenericTypeDefinition() == typeof(DomainEntityIdentity<>))
+                        context.Report(this, type, property, property.Name, $"sets an identity " +
+                            $"({valueType.Name.Substring(0, valueType.Name.IndexOf('`'))}<" +
+                            $"{valueType.GetGenericArguments()[0].Name}>) by SetObjectPropertyValue, which compares by " +
+                            "instance (an equal identity marks the object dirty): set it by SetPropertyValue, which " +
+                            "compares identities by value");
                 }
 
                 if (!ValueSetters.Contains(called.Name)) continue;
@@ -123,7 +209,66 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
                 if (null != stored && null != getterField && !SameField(stored, getterField))
                     context.Report(this, type, property, property.Name, $"stores field {stored.Name}, while its " +
                         $"getter returns field {getterField.Name}");
+                CheckRoundOrder(context, type, property, shortName, setter, instructions, start, i, called);
             }
+        }
+
+        // the digits of a decimal, double or float setter, passed as a constant right after the value, are the
+        // property's round order as its [DataKind] declares (unless it declares none)
+        private void CheckRoundOrder(ConventionContext context, Type type, PropertyInfo property, string shortName,
+            MethodInfo setter, IReadOnlyList<ILInstruction> instructions, int start, int call, MethodBase called)
+        {
+            var parameters = called.GetParameters();
+            if (parameters.Length < 3 || parameters[2].ParameterType != typeof(int) || parameters[2].Name != "digits")
+                return;
+            var valueType = parameters[0].ParameterType.GetElementType();
+            if (null == valueType) return;
+            if (!Rounded.Contains(Nullable.GetUnderlyingType(valueType) ?? valueType)) return;
+
+            // the field's address, the value (one instruction: the setter's own value), the digits
+            var field = -1;
+            for (var j = start + 1; j < call; j++)
+            {
+                if (instructions[j].OpCode != OpCodes.Ldflda) continue;
+                field = j;
+                break;
+            }
+            if (field < 0 || field + 2 >= call) return;
+            var digits = Int32Constant(instructions[field + 2]);
+            if (null == digits) return;
+
+            int? roundOrder;
+            try
+            {
+                roundOrder = context.Metadata.GetEntityMetadata(type).GetPropertyMetadata(shortName)?.RoundOrder;
+            }
+            catch (Exception)
+            {
+                return;   // invalid metadata: Carma.DomainMetadata's
+            }
+
+            if (roundOrder.HasValue && roundOrder.Value != digits.Value)
+                context.Report(this, type, property, property.Name, $"passes round order {digits} to " +
+                    $"{called.Name}, while its [DataKind] declares {roundOrder}: the value is compared and stored at " +
+                    "one precision and validated and shown at another");
+        }
+
+        private static int? Int32Constant(ILInstruction instruction)
+        {
+            var opCode = instruction.OpCode;
+            if (opCode == OpCodes.Ldc_I4_M1) return -1;
+            if (opCode == OpCodes.Ldc_I4_0) return 0;
+            if (opCode == OpCodes.Ldc_I4_1) return 1;
+            if (opCode == OpCodes.Ldc_I4_2) return 2;
+            if (opCode == OpCodes.Ldc_I4_3) return 3;
+            if (opCode == OpCodes.Ldc_I4_4) return 4;
+            if (opCode == OpCodes.Ldc_I4_5) return 5;
+            if (opCode == OpCodes.Ldc_I4_6) return 6;
+            if (opCode == OpCodes.Ldc_I4_7) return 7;
+            if (opCode == OpCodes.Ldc_I4_8) return 8;
+            if (opCode == OpCodes.Ldc_I4_S) return unchecked((sbyte)instruction.Operand);
+            if (opCode == OpCodes.Ldc_I4) return instruction.Operand;
+            return null;
         }
 
         // calls one of the framework's methods named, directly or through a method or property setter of the app's
@@ -164,5 +309,10 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
         private static bool IsFrameworkMember(MethodBase method)
             => null != method && null != method.DeclaringType && method.DeclaringType.IsFrameworkType()
                 && method.DeclaringType.IsDomainObject();
+
+        // a framework method of a domain object or of its bindable base
+        private static bool IsFrameworkDeclared(MethodBase method)
+            => null != method.DeclaringType && method.DeclaringType.IsFrameworkType()
+                && (method.DeclaringType.IsDomainObject() || method.DeclaringType == typeof(BindableBase));
     }
 }

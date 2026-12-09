@@ -38,7 +38,7 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
                 return result;
             }
 
-            var reported = new HashSet<Type>();
+            // every use is reported, so that each can be excused where it is (a suppression covers its own use only)
             foreach (var type in context.MetadataTypes.Where(t => !t.IsFrameworkType()))
             {
                 List<EntityValidationAttribute> entityRules;
@@ -50,8 +50,10 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
                 {
                     continue;   // reported by Carma.DomainMetadata
                 }
-                foreach (var rule in entityRules.Where(r => !IsImplemented(r.RuleType) && reported.Add(r.RuleType)))
-                    context.Report(this, type, string.Empty, Describe(rule.RuleType));
+                foreach (var ruleType in entityRules.Select(r => r.RuleType)
+                    .Distinct()
+                    .Where(t => !IsImplemented(t)))
+                    context.Report(this, type, string.Empty, Describe(ruleType));
 
                 foreach (var property in EntityMetadata.GetRelevantProperties(type))
                 {
@@ -64,8 +66,10 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
                     {
                         continue;   // reported by Carma.DomainMetadata
                     }
-                    foreach (var rule in rules.Where(r => !IsImplemented(r.RuleType) && reported.Add(r.RuleType)))
-                        context.Report(this, type, property, property.Name, Describe(rule.RuleType));
+                    foreach (var ruleType in rules.Select(r => r.RuleType)
+                        .Distinct()
+                        .Where(t => !IsImplemented(t)))
+                        context.Report(this, type, property, property.Name, Describe(ruleType));
                 }
             }
         }

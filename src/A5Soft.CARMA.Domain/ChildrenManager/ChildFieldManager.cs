@@ -213,8 +213,13 @@ namespace A5Soft.CARMA.Domain.ChildrenManager
 
                 if (child is INotifyPropertyChanged pc)
                 {
+                    // a child's state announcements are for its bindings: the change that caused them reaches the
+                    // parent already
                     _propertyChangedDelegate = (o, e) =>
+                    {
+                        if (StateProperties.IsAnnouncement(o, e)) return;
                         parent.ChildHasChanged(PropertyName, o, CreateChildChangedEventArgs(o, e));
+                    };
                     pc.PropertyChanged += _propertyChangedDelegate;
                     WithEvents = true;
                 }

@@ -40,7 +40,9 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
                 .Select(f => new EnumValueMetadata(f, ToRaw(f.GetValue(null))))
                 .ToList();
 
-            var ordered = values.OrderBy(v => v.Order).ThenBy(v => v.RawValue).ToList();
+            var ordered = values.OrderBy(v => v.Order)
+                .ThenBy(v => SortKey(v.RawValue))
+                .ToList();
             Values = ordered.AsReadOnly();
             _byName = values.ToDictionary(v => v.Name, StringComparer.Ordinal);
             foreach (var value in values)
@@ -139,14 +141,21 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
             }
             if (remaining != 0) return ToEnumString(value);   // undefined bits
 
-            return string.Join(", ", parts.OrderBy(p => p.Order).ThenBy(p => p.RawValue)
-                .Select(selector).Where(s => !s.IsNullOrWhiteSpace()));
+            return string.Join(", ", parts.OrderBy(p => p.Order)
+                .ThenBy(p => SortKey(p.RawValue))
+                .Select(selector)
+                .Where(s => !s.IsNullOrWhiteSpace()));
         }
 
         private string ToEnumString(object value)
             => value.GetType() == EnumType ? value.ToString() : Enum.ToObject(EnumType, value).ToString();
 
         private long ToRaw(object value) => _info.ToRaw(value);
+
+        // the order of the values as their enum type orders them: the raw value of a ulong enum is its bits as a long,
+        // so its top bit reads negative; a signed raw value is mapped onto the unsigned range keeping its order
+        private ulong SortKey(long raw)
+            => UnderlyingType == typeof(ulong) ? unchecked((ulong)raw) : unchecked((ulong)raw) ^ 0x8000000000000000UL;
 
         private static int BitCount(long value)    // no BitOperations in netstandard2.1
         {

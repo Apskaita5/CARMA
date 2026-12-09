@@ -16,6 +16,10 @@ namespace A5Soft.CARMA.Domain
     /// time as UTC (<see cref="DateTimeKind.Utc"/>). A domain date carries no time zone: a client in another zone
     /// than the business sees the business dates, not its own.</para>
     /// <para>Implementations must be thread safe: the clock is a singleton.</para>
+    /// <para>So a process has one business time zone: every "today" (e.g. <c>DateSanity</c>, which is a singleton
+    /// rule too) is told in it. A multi-tenant server whose tenants are in different time zones needs a
+    /// tenant-aware clock (e.g. one that reads the zone from the current tenant's settings) and scoped rules that
+    /// take it; otherwise a date can be in the future for one tenant and valid for another.</para>
     /// </remarks>
     [Service(ServiceLifetime.Singleton)]
     public interface IClock

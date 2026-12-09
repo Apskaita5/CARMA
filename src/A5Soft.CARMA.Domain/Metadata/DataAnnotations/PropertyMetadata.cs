@@ -12,7 +12,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// <see cref="VisibleWhenAttribute"/>.
     /// </summary>
     /// <remarks>Built by <see cref="EntityMetadata"/> after the declarations of the entity type passed the conventions
-    /// (<see cref="Conventions.DomainConventions.ValidateType"/>). Everything but the texts is computed once; the texts
+    /// (<see cref="Conventions.DomainConventions.ValidateType(System.Type)"/>). Everything but the texts is computed once; the texts
     /// are resolved on every call (current UI culture).</remarks>
     internal class PropertyMetadata : IPropertyMetadata
     {

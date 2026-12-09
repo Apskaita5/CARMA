@@ -17,7 +17,8 @@ namespace A5Soft.CARMA.Domain.Rules.DataAnnotations
         public RuleSeverity Severity { get; }
 
         /// <summary>
-        /// Custom list of related properties, if any.
+        /// Custom list of related properties, if any: a change of any of them re-checks the rule.
+        /// Each is a property of the type with metadata, other than the property itself (checked when the metadata is built).
         /// </summary>
         public string[] RelatedProperties { get; set; } = null;
 

@@ -8,7 +8,6 @@ namespace A5Soft.CARMA.Domain
     /// </summary>
     public interface ITrackState : IDomainObject
     {
-
         /// <summary>
         /// Returns true if the object and its child objects are currently valid, 
         /// false if the object or any of its child objects have broken rules or are otherwise invalid.
@@ -27,7 +26,7 @@ namespace A5Soft.CARMA.Domain
         /// </remarks>
         /// <returns>A value indicating if the object is currently valid.</returns>
         bool IsValid { get; }
-        
+
         /// <summary>
         /// Returns true if the object is currently valid, false if the
         /// object has broken rules or is otherwise invalid.
@@ -76,7 +75,7 @@ namespace A5Soft.CARMA.Domain
         /// </remarks>
         /// <returns>A value indicating if the object has warning level broken rules</returns>
         bool HasSelfWarnings { get; }
-         
+
         /// <summary>
         /// Returns true if this object's data, or any of its fields or child objects data, 
         /// has been changed.
@@ -96,7 +95,7 @@ namespace A5Soft.CARMA.Domain
         /// </remarks>
         /// <returns>A value indicating if this object's data has been changed.</returns>
         bool IsDirty { get; }
-        
+
         /// <summary>
         /// Returns true if this object's data has been changed.
         /// </summary>
@@ -176,7 +175,13 @@ namespace A5Soft.CARMA.Domain
         /// <remarks>Override this property to implement property locking logic. The UI disables the controls of
         /// locked properties; the value setters refuse to change them (quietly: <see cref="CanWriteProperty"/>), which a
         /// merge of untrusted data relies on, so that a locked value is never "forced" by writing its field
-        /// directly.</remarks>
+        /// directly.
+        /// <para>Locking covers the value setters only. A child list is changed through its own methods, which never
+        /// ask its parent: the app locks a list itself (<c>AllowNew</c>, <c>AllowRemove</c> and <c>AllowEdit</c> false,
+        /// and its children's own locked properties), and checks <see cref="CanWriteProperty"/> for the list's property
+        /// before merging into it.</para>
+        /// <para>Read on every check, so it may change with the object's state; null is taken as no locked
+        /// properties.</para></remarks>
         string[] LockedProperties { get; }
 
 

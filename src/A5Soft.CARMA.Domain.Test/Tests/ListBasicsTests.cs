@@ -159,6 +159,7 @@ namespace A5Soft.CARMA.Domain.Tests
             var stillInList = true;
             list.RemovingItem += (s, e) => stillInList = list.Contains((OrderLine)e.RemovingItem);
             var events = new EventRecorder(list);
+            var state = new ListStateRecorder<OrderLine>(list);
 
             list.Remove(line);
 
@@ -166,6 +167,9 @@ namespace A5Soft.CARMA.Domain.Tests
             Assert.Equal(1, events.Count("Removing"));
             Assert.Contains("List:ItemDeleted:0", events.All);
             Assert.Equal(mode == BindingMode.Wpf ? 1 : 0, events.Count("Collection"));
+            // the removal complete at each event: RemovingItem first, then ListChanged and CollectionChanged
+            Assert.Empty(state.Violations);
+            Assert.Equal("Removing", state.Events[0]);
         }
 
         [Fact]
@@ -178,6 +182,7 @@ namespace A5Soft.CARMA.Domain.Tests
             list.Add(TestData.StoredLine(_context, "a"));
             list.Add(TestData.StoredLine(_context, "b"));
             var events = new EventRecorder(list);
+            var state = new ListStateRecorder<OrderLine>(list);
 
             Assert.Throws<InvalidOperationException>(() => locked.Clear());
             list.Clear();
@@ -185,7 +190,9 @@ namespace A5Soft.CARMA.Domain.Tests
             Assert.Single(locked);
             Assert.Empty(list);
             Assert.Equal(2, list.DeletedList.Count);
-            Assert.Contains("List:Reset:-1", events.All);
+            // one reset (none for each child's deletion), after the bookkeeping
+            Assert.Equal(new[] { "List:Reset:-1" }, events.Of("List"));
+            Assert.Empty(state.Violations);
         }
 
         [Fact]
@@ -195,12 +202,15 @@ namespace A5Soft.CARMA.Domain.Tests
             var old = TestData.StoredLine(_context, "l1");
             list.Add(old);
             var events = new EventRecorder(list);
+            var state = new ListStateRecorder<OrderLine>(list);
 
             list[0] = new OrderLine(_context);
 
             Assert.Same(old, Assert.Single(list.DeletedList));
             Assert.Equal(0, events.Count("Removing"));
             Assert.Contains("Collection:Replace", events.All);
+            Assert.Empty(state.Violations);
+            Assert.Equal(new[] { "List:ItemChanged", "Collection:Replace", "Child:Replace" }, state.Events);
         }
 
         [Fact]
@@ -224,6 +234,7 @@ namespace A5Soft.CARMA.Domain.Tests
             var c = TestData.NewLine(_context, "c");
             list.AddRange(new[] { a, b, c });
             var events = new EventRecorder(list);
+            var state = new ListStateRecorder<OrderLine>(list);
 
             list.MoveItemDown(a);
             list.MoveItemUp(c);
@@ -234,6 +245,7 @@ namespace A5Soft.CARMA.Domain.Tests
             Assert.Equal(new[] { "b", "c", "a" }, order);
             Assert.Equal(new[] { "b", "c", "a" }, list.Select(l => l.Name).ToArray());
             Assert.Equal(2, events.Of("List").Count(e => e.StartsWith("List:ItemMoved")));
+            Assert.Empty(state.Violations);
             Assert.Throws<InvalidOperationException>(() => list.MoveItemUp(new OrderLine(_context)));
         }
 
@@ -246,6 +258,8 @@ namespace A5Soft.CARMA.Domain.Tests
             var resetEvents = new EventRecorder(withReset);
             var addedEvents = new EventRecorder(withoutReset);
             var emptyEvents = new EventRecorder(empty);
+            var resetState = new ListStateRecorder<OrderLine>(withReset);
+            var addedState = new ListStateRecorder<OrderLine>(withoutReset);
 
             withReset.AddRange(new[] { new OrderLine(_context), new OrderLine(_context) }, raiseResetEvent: true);
             withoutReset.AddRange(new[] { new OrderLine(_context), new OrderLine(_context) });
@@ -254,6 +268,9 @@ namespace A5Soft.CARMA.Domain.Tests
             Assert.Equal(new[] { "List:Reset:-1" }, resetEvents.Of("List"));
             Assert.Equal(new[] { "List:ItemAdded:0", "List:ItemAdded:1" }, addedEvents.Of("List"));
             Assert.Empty(emptyEvents.All);
+            // each child attached before its ItemAdded, every child before the reset
+            Assert.Empty(resetState.Violations);
+            Assert.Empty(addedState.Violations);
         }
 
         [Fact]

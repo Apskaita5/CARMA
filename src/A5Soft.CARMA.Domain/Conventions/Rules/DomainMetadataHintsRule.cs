@@ -30,6 +30,7 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
                 {
                     CheckProperties(context, type);
                     CheckMethods(context, type);
+                    CheckEntityRules(context, type);
                 }
                 catch (Exception)
                 {
@@ -72,6 +73,16 @@ namespace A5Soft.CARMA.Domain.Conventions.Rules
                 context.Report(this, type, method, method.Name,
                     $"[MethodDescription] on a {(method.IsStatic ? "static" : "non-public")} method, which metadata " +
                     "never reads (public instance methods only)");
+        }
+
+        // an entity rule that lists no related properties runs again on every property change
+        private void CheckEntityRules(ConventionContext context, Type type)
+        {
+            foreach (var rule in type.GetCustomAttributesWithInheritance<EntityValidationAttribute>()
+                .Where(r => r.DependsOnAnyProperty))
+                context.Report(this, type, string.Empty,
+                    $"[{DomainConventions.GetRuleName(rule)}] declares no RelatedProperties: the rule runs again on " +
+                    "every property change (every keystroke of a bound GUI); list the properties it reads");
         }
 
         private static bool AllowsMultiple(Type attributeType)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 
 namespace A5Soft.CARMA.Domain.Tests.Infrastructure
@@ -29,7 +30,8 @@ namespace A5Soft.CARMA.Domain.Tests.Infrastructure
                     _events.Add("Child:" + Describe(e));
                 };
             if (source is IBindingList list)
-                list.ListChanged += (s, e) => _events.Add("List:" + e.ListChangedType + ":" + e.NewIndex);
+                list.ListChanged += (s, e) =>
+                _events.Add("List:" + e.ListChangedType + ":" + e.NewIndex.ToString(CultureInfo.InvariantCulture));
             if (source is INotifyCollectionChanged collection)
                 collection.CollectionChanged += (s, e) => _events.Add("Collection:" + e.Action);
 

@@ -21,7 +21,7 @@ namespace A5Soft.CARMA.Domain
     /// <typeparam name="T">type of the domain entity implementation</typeparam>
     /// <remarks>
     /// <para>Inherit from this class for entities that have no identity (only one instance per domain, e.g. some common
-    /// settings) and no auditing functionality. Domain objects cannot contain new-hidden properties. A domain object is
+    /// settings) and no auditing functionality. Domain objects cannot contain new-hidden properties or methods. A domain object is
     /// never serialized: its state crosses a boundary as its DTO.</para>
     /// <para>Conventions that no convention rule can check (the checked ones: <see cref="Conventions.CarmaRules"/>):</para>
     /// <list type="bullet">
@@ -41,7 +41,22 @@ namespace A5Soft.CARMA.Domain
     /// <item><b>Binding.</b> <see cref="BindableBase.NotifyPropertyChangedEnabled"/> is off for a root until the UI
     /// turns it on (children are turned on by their parent). A long-lived subscriber to an object's events
     /// unsubscribes, or it keeps the object alive. <see cref="BindableBase.SuspendBindings"/> is for domain code, not
-    /// the GUI level: nothing is raised when it ends.</item>
+    /// the GUI level: nothing is raised when it ends. In WPF binding mode, <see cref="IsDirty"/>, <see cref="IsValid"/>,
+    /// <see cref="IsSavable"/> and <see cref="HasWarnings"/> are announced (PropertyChanged) when they change, by a
+    /// property change, a rule check or a child change; in WinForms mode any PropertyChanged refreshes every binding
+    /// of the object, them included.</item>
+    /// <item><b>Overriding.</b> An override of a framework method that does work of its own calls the base method:
+    /// <see cref="OnChildChanged"/>, <see cref="MarkNew"/>, <c>MarkOld</c> (an entity's), <see cref="SetParent"/>,
+    /// <see cref="PropertyHasChanged"/>, <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>,
+    /// <see cref="CheckObjectRules"/>, <see cref="OnBindingModeChanged"/>,
+    /// <see cref="OnNotifyPropertyChangedEnabledChanged"/>, <see cref="OnNotifyPropertyChangingEnabledChanged"/>,
+    /// <see cref="BindableBase.OnPropertyChanged"/>, <see cref="BindableBase.OnPropertiesChanged"/> and
+    /// <see cref="OnUnknownPropertyChanged"/>. Without it, changes stop reaching the parent, children keep stale
+    /// binding options, rules are not checked or nothing is announced, all silently. An override of a state
+    /// property (<see cref="IsDirty"/>, <see cref="IsValid"/>, <see cref="IsSavable"/>, <see cref="HasWarnings"/>,
+    /// <see cref="ContainsNewData"/>) adds to the base property's value (e.g. <c>base.IsValid &amp;&amp; …</c>), never
+    /// replaces it: a replacement drops the broken rules and the children's state, and an invalid object
+    /// saves.</item>
     /// </list>
     /// </remarks>
     public abstract class DomainObject<T>
@@ -72,9 +87,15 @@ namespace A5Soft.CARMA.Domain
         /// dirty, not deleted and not a child, whatever the state of the object copied.
         /// </summary>
         /// <param name="objectToCopy">a domain object to copy</param>
-        /// <remarks>A derived copy constructor copies only what the new instance can safely reuse (never an identity,
+        /// <remarks>
+        /// <para>A derived copy constructor copies only what the new instance can safely reuse (never an identity,
         /// audit data or state), copies its child lists as new children, and calls
-        /// <see cref="RegisterCurrentChildValues"/> after assigning its child fields.</remarks>
+        /// <see cref="RegisterCurrentChildValues"/> after assigning its child fields.</para>
+        /// <para>A copy keeps its source's scope: its validation engine (and the scoped rules it resolved, e.g. a
+        /// tenant's national id or VAT rules), metadata and context. Copy within one scope only: for another user or
+        /// tenant, create a new object in that scope and merge the data into it.</para>
+        /// <para>A copy is not validated: its rule state is its source's until <see cref="CheckRules"/> runs.</para>
+        /// </remarks>
         [DebuggerHidden]
         [DebuggerStepThrough]
         protected DomainObject(T objectToCopy)
@@ -221,8 +242,16 @@ namespace A5Soft.CARMA.Domain
         /// </remarks>
         protected virtual void PropertyHasChanged(string propertyName)
         {
-            MarkDirty(true);
-            CheckPropertyRules(propertyName);
+            BeginStateChange(true);
+            try
+            {
+                MarkDirty(true);
+                CheckPropertyRules(propertyName);
+            }
+            finally
+            {
+                EndStateChange();
+            }
         }
 
         /// <summary>
@@ -237,8 +266,16 @@ namespace A5Soft.CARMA.Domain
         /// </remarks>
         protected virtual void PropertiesHaveChanged(params string[] propertyNames)
         {
-            MarkDirty(true);
-            CheckPropertyRules(propertyNames);
+            BeginStateChange(true);
+            try
+            {
+                MarkDirty(true);
+                CheckPropertyRules(propertyNames);
+            }
+            finally
+            {
+                EndStateChange();
+            }
         }
 
         /// <summary>
@@ -251,22 +288,30 @@ namespace A5Soft.CARMA.Domain
             if (null == propertyNames || propertyNames.Length < 1)
                 throw new ArgumentNullException(nameof(propertyNames));
 
-            // suspended validation checks no rules, but bound controls still learn of the change
-            if (_suspendValidation > 0)
+            BeginStateChange(true);
+            try
             {
-                OnPropertiesChanged(propertyNames);
-                return;
-            }
-
-            var affectedProps = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var propertyName in propertyNames)
-            {
-                foreach (var affectedProp in RulesManager.CheckPropertyRules(propertyName))
+                // suspended validation checks no rules, but bound controls still learn of the change
+                if (_suspendValidation > 0)
                 {
-                    _ = affectedProps.Add(affectedProp);
+                    OnPropertiesChanged(propertyNames);
+                    return;
                 }
+
+                var affectedProps = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var propertyName in propertyNames)
+                {
+                    foreach (var affectedProp in RulesManager.CheckPropertyRules(propertyName))
+                    {
+                        _ = affectedProps.Add(affectedProp);
+                    }
+                }
+                OnPropertiesChanged(affectedProps.Distinct().ToArray());
             }
-            OnPropertiesChanged(affectedProps.Distinct().ToArray());
+            finally
+            {
+                EndStateChange();
+            }
         }
 
         /// <summary>
@@ -274,15 +319,23 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         protected virtual void CheckObjectRules()
         {
-            RulesManager.CheckObjectRules();
+            BeginStateChange(true);
+            try
+            {
+                RulesManager.CheckObjectRules();
 
-            if (BindingMode == BindingMode.WinForms)
-            {
-                OnUnknownPropertyChanged();
+                if (BindingMode == BindingMode.WinForms)
+                {
+                    OnUnknownPropertyChanged();
+                }
+                else
+                {
+                    OnPropertiesChanged(RulesManager.Metadata.PropertyNames.ToArray());
+                }
             }
-            else
+            finally
             {
-                OnPropertiesChanged(RulesManager.Metadata.PropertyNames.ToArray());
+                EndStateChange();
             }
         }
 
@@ -385,10 +438,13 @@ namespace A5Soft.CARMA.Domain
         public IEntityMetadata GetMetadata() => _brokenRules.Metadata;
 
         /// <inheritdoc cref="ITrackState.CanWriteProperty" />
+        /// <remarks>Reads <see cref="LockedProperties"/> once per call (it may change with the object's state); null is
+        /// taken as no locked properties.</remarks>
         public virtual bool CanWriteProperty(string propertyName)
         {
-            if (LockedProperties == _noLockedProperties) return true;
-            return !LockedProperties.Contains(propertyName?.Trim() ?? string.Empty);
+            var locked = LockedProperties;
+            if (null == locked || locked.Length < 1) return true;
+            return !locked.Contains(propertyName?.Trim() ?? string.Empty);
         }
 
         /// <summary>
@@ -575,6 +631,7 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         protected override void OnBindingModeChanged()
         {
+            _announcedState = null;
             _childrenManager?.OnBindingOptionsChanged();
         }
 
@@ -620,6 +677,14 @@ namespace A5Soft.CARMA.Domain
         /// Raises the ChildChanged event, indicating that a child object has been changed.
         /// </summary>
         /// <param name="e">ChildChangedEventArgs object.</param>
+        /// <remarks>
+        /// <para>Runs for every change below the object: an item's property, a list's add, remove, replace or reset,
+        /// a grandchild's change; several times per keystroke in a deep graph. An override is cheap and idempotent:
+        /// it recalculates what depends on the children, raises a change only for a value that changed (compare
+        /// first, e.g. a cached total), and calls the base method, which passes the change on to the parent.</para>
+        /// <para>A child's state announcements (WPF: IsDirty, IsValid, IsSavable, HasWarnings) do not come here: the
+        /// object announces its own state.</para>
+        /// </remarks>
         [EditorBrowsable(EditorBrowsableState.Advanced)]
         protected virtual void OnChildChanged(ChildChangedEventArgs e)
         {
@@ -637,10 +702,21 @@ namespace A5Soft.CARMA.Domain
         /// <see cref="Rules.DataAnnotations.CommonRules.ItemCountAttribute"/>).</remarks>
         internal virtual void ChildHasChanged(string fieldName, object sender, ChildChangedEventArgs e)
         {
-            if (IsOwnListStructureChange(sender, e)) RecheckChildListRules(fieldName);
+            // the child has changed already: its state before is the one announced last (if any)
+            BeginStateChange(false);
+            try
+            {
+                if (IsOwnListStructureChange(sender, e)) RecheckChildListRules(fieldName);
 
-            if (null == e.ListChangedArgs || e.ListChangedArgs.ListChangedType != ListChangedType.ItemChanged)
-                OnChildChanged(e);
+                // an item's own change comes as ChildChanged too (ItemChanged would repeat it); a list's
+                // replacement of an item comes as ChildChanged with CollectionChanged Replace
+                if (null == e.ListChangedArgs || e.ListChangedArgs.ListChangedType != ListChangedType.ItemChanged)
+                    OnChildChanged(e);
+            }
+            finally
+            {
+                EndStateChange();
+            }
         }
 
         // the list itself raised it (not an item, nor a grandchild bubbling up), and it gained or lost items
@@ -669,6 +745,102 @@ namespace A5Soft.CARMA.Domain
             var affected = RulesManager.CheckPropertyRules(propertyName);
             affected.Remove(propertyName);
             if (affected.Count > 0) OnPropertiesChanged(affected.ToArray());
+        }
+
+        #endregion
+
+        #region State notification (WPF)
+
+        [Flags]
+        private enum TrackedState
+        {
+            None = 0,
+            Dirty = 1,
+            Valid = 2,
+            Savable = 4,
+            Warnings = 8,
+            All = Dirty | Valid | Savable | Warnings
+        }
+
+        // the state properties as the bindings know them: announced last, or refreshed by a whole object notification;
+        // null when unknown (WinForms mode, no handler, or a binding mode change)
+        private TrackedState? _announcedState;
+        // the depth of the state changes in progress, and the state before the outermost one
+        private int _stateChangeDepth;
+        private TrackedState? _stateBefore;
+
+        // whether the state properties are announced: WPF bindings that some handler listens to
+        private bool TracksState
+            => BindingMode == BindingMode.Wpf && HasPropertyChangedHandlers;
+
+        private TrackedState CaptureState()
+        {
+            var state = TrackedState.None;
+            if (IsDirty) state |= TrackedState.Dirty;
+            if (IsValid) state |= TrackedState.Valid;
+            if (IsSavable) state |= TrackedState.Savable;
+            if (HasWarnings) state |= TrackedState.Warnings;
+            return state;
+        }
+
+        // begins a change that may change the state properties; the outermost one notes the state before it, which is
+        // the one announced last or, for a change of the object itself (captureIfUnknown), the current one
+        private void BeginStateChange(bool captureIfUnknown)
+        {
+            if (_stateChangeDepth > 0)
+            {
+                _stateChangeDepth++;
+                return;
+            }
+
+            // captured before the depth is counted: a state property that throws (an app override) leaves no change
+            // open, which would never be announced again
+            var before = TracksState
+                ? _announcedState ?? (captureIfUnknown ? CaptureState() : (TrackedState?)null)
+                : null;
+            _stateBefore = before;
+            _stateChangeDepth = 1;
+        }
+
+        // ends a change; the outermost one announces the state properties that changed (all of them when the state
+        // before is unknown)
+        private void EndStateChange()
+        {
+            if (--_stateChangeDepth > 0) return;
+
+            var before = _stateBefore;
+            _stateBefore = null;
+
+            if (!TracksState)
+            {
+                _announcedState = null;
+                return;
+            }
+            // not announced: the bindings still show the state announced last
+            if (!NotifyPropertyChangedEnabled || BindingsSuspended) return;
+
+            var now = CaptureState();
+            _announcedState = now;
+
+            var changed = before.HasValue ? before.Value ^ now : TrackedState.All;
+            if (changed == TrackedState.None) return;
+
+            var names = new List<string>(4);
+            if ((changed & TrackedState.Dirty) != 0) names.Add(nameof(IsDirty));
+            if ((changed & TrackedState.Valid) != 0) names.Add(nameof(IsValid));
+            if ((changed & TrackedState.Savable) != 0) names.Add(nameof(IsSavable));
+            if ((changed & TrackedState.Warnings) != 0) names.Add(nameof(HasWarnings));
+            OnPropertiesChanged(names.ToArray());
+        }
+
+        /// <inheritdoc />
+        /// <remarks>Every binding refreshes on it, the state properties' included.</remarks>
+        protected override void OnUnknownPropertyChanged()
+        {
+            base.OnUnknownPropertyChanged();
+
+            // the bindings read the state now (if anything was raised)
+            if (TracksState && NotifyPropertyChangedEnabled && !BindingsSuspended) _announcedState = CaptureState();
         }
 
         #endregion
@@ -746,10 +918,18 @@ namespace A5Soft.CARMA.Domain
             OnPropertyChanging(propertyName);
             field = value;
 
-            // dirty whatever the post processing does: a change is never lost for want of a PropertyHasChanged
-            MarkDirty(true);
-            if (null != postProcessing) postProcessing();
-            else PropertyHasChanged(propertyName);
+            BeginStateChange(true);
+            try
+            {
+                // dirty whatever the post processing does: a change is never lost for want of a PropertyHasChanged
+                MarkDirty(true);
+                if (null != postProcessing) postProcessing();
+                else PropertyHasChanged(propertyName);
+            }
+            finally
+            {
+                EndStateChange();
+            }
 
             return true;
         }
@@ -809,13 +989,21 @@ namespace A5Soft.CARMA.Domain
 
             OnPropertyChanging(propertyName);
 
-            _childrenManager.UnregisterChildValueFor(propertyName);
-            field = newValue;
-            _childrenManager.RegisterChildValueFor(propertyName);
+            BeginStateChange(true);
+            try
+            {
+                _childrenManager.UnregisterChildValueFor(propertyName);
+                field = newValue;
+                _childrenManager.RegisterChildValueFor(propertyName);
 
-            MarkDirty(true);
-            if (null != postProcessing) postProcessing();
-            else PropertyHasChanged(propertyName);
+                MarkDirty(true);
+                if (null != postProcessing) postProcessing();
+                else PropertyHasChanged(propertyName);
+            }
+            finally
+            {
+                EndStateChange();
+            }
 
             return true;
         }
@@ -850,6 +1038,39 @@ namespace A5Soft.CARMA.Domain
         {
             // by the entity referenced, not by instance: an equal lookup fetched again is no change
             if (((ILookup<TRefValue>)field)?.Id == ((ILookup<TRefValue>)newValue)?.Id) return false;
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
+        }
+
+        /// <summary>
+        /// Property setter that shall be used to set the identity of a referenced entity (a reference by its key, e.g.
+        /// <c>DomainEntityIdentity&lt;Customer&gt; CustomerId</c>): compared by value.
+        /// </summary>
+        /// <typeparam name="TRef">type of the domain entity referenced</typeparam>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>
+        /// <para>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a setter
+        /// does and the conventions of its use.</para>
+        /// <para>Identities are compared by value, not by instance: an equal identity (another instance, e.g. from a
+        /// DTO, or a key differing in case only) is no change, and the stored instance is kept.</para>
+        /// <para>An identity coming with untrusted data is only a claimed reference (see
+        /// <see cref="DomainEntityIdentity{T}"/>).</para>
+        /// </remarks>
+        protected bool SetPropertyValue<TRef>(ref DomainEntityIdentity<TRef> field, DomainEntityIdentity<TRef> newValue,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
+        {
+            // by value: an equal identity is no change
+            if (field == newValue) return false;
 
             return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
@@ -892,9 +1113,16 @@ namespace A5Soft.CARMA.Domain
         /// <item>Called from the property's setter, the compiler gives the property's name. Called from a method (a state
         /// change like <c>Post()</c>), the name is passed: <c>propertyName: nameof(Status)</c>; a wrong (or missing) name
         /// throws when the value changes, not before.</item>
-        /// <item>A post processing action checks the property's rules and notifies (e.g. recalculates totals, then
-        /// calls <see cref="PropertiesHaveChanged"/> for every property affected); the object is marked dirty by the
-        /// setter either way.</item>
+        /// <item>A post processing action checks the property's rules and notifies: it calls
+        /// <see cref="PropertyHasChanged"/> or <see cref="PropertiesHaveChanged"/> (e.g. recalculates totals, then
+        /// calls <see cref="PropertiesHaveChanged"/> for the property and every property affected). The setter calls
+        /// neither when given one: an action that only recalculates leaves the property's rules unchecked and the
+        /// change unannounced, silently. The object is marked dirty by the setter either way.</item>
+        /// <item>A setter written by hand (for a type no value setter takes) goes through <see cref="ApplyValue{TValue}"/>
+        /// after comparing the values, which checks <see cref="CanWriteProperty"/>, raises PropertyChanging, marks
+        /// the object dirty and checks the rules. One that assigns the field and calls <see cref="PropertyHasChanged"/>
+        /// itself must call <see cref="CanWriteProperty"/> first and refuse a locked property, or a merge of untrusted
+        /// data changes a locked value through it.</item>
         /// <item>A locked property is refused quietly: a merge of untrusted data relies on it, so it never writes the
         /// field directly to "force" a value.</item>
         /// <item>A decimal or double setter's <c>digits</c> are the property's round order (its
@@ -912,6 +1140,46 @@ namespace A5Soft.CARMA.Domain
             if (StringValuesEqual(field, newValue, ignoreCase, trimValue)) return false;
 
             var value = trimValue ? (newValue ?? string.Empty).Trim() : newValue ?? string.Empty;
+            return ApplyValue(propertyName, ref field, value, postProcessing);
+        }
+
+        /// <summary>
+        /// Property setter that shall be used to set string properties whose text is sanitized
+        /// (<see cref="TextSanitizer"/>): names, addresses, comments and the like typed or imported by users.
+        /// </summary>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="sanitizing">how the text is sanitized: <see cref="TextSanitizing.SingleLine"/> or
+        /// <see cref="TextSanitizing.MultiLine"/>; <see cref="TextSanitizing.None"/> sets it as
+        /// <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> does (trimmed)</param>
+        /// <param name="ignoreCase">whether to ignore case when evaluating (but NOT setting) value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <exception cref="ArgumentOutOfRangeException">the sanitizing is not a value of
+        /// <see cref="TextSanitizing"/></exception>
+        /// <remarks>
+        /// <para>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a setter
+        /// does and the conventions of its use.</para>
+        /// <para>Compared as stored: the new value sanitized against the stored one sanitized, so that a value that
+        /// differs only by what sanitizing removes is no change, and a stored value (e.g. from a DTO) is not rewritten
+        /// for it. A null is set as an empty string.</para>
+        /// </remarks>
+        protected bool SetPropertyValue(ref string field, string newValue, TextSanitizing sanitizing,
+            bool ignoreCase = false, Action postProcessing = null, [CallerMemberName] string propertyName = null)
+        {
+            if (sanitizing == TextSanitizing.None)
+                return SetPropertyValue(ref field, newValue, ignoreCase, true, postProcessing, propertyName);
+
+            var value = TextSanitizer.Sanitize(newValue, sanitizing);
+            if (StringValuesEqual(TextSanitizer.Sanitize(field, sanitizing), value, ignoreCase, false)) return false;
             return ApplyValue(propertyName, ref field, value, postProcessing);
         }
 
@@ -1545,6 +1813,81 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <summary>
+        /// Property setter that shall be used to set float properties: compared and stored rounded.
+        /// </summary>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="digits">the property's round order (decimal places), as its DataKind declares</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        /// <exception cref="ArgumentException">the new value is not a number (NaN or an infinity)</exception>
+        /// <exception cref="ArgumentOutOfRangeException">the digits are not within 0 to 15</exception>
+        protected virtual bool SetPropertyValue(ref float field, float newValue, int digits,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
+        {
+            if (float.IsNaN(newValue) || float.IsInfinity(newValue)) throw new ArgumentException(
+                $"Property {propertyName} cannot be set to {newValue}: not a number.", nameof(newValue));
+
+            // compared as stored: rounded, so that a value rounding to the stored one is no change
+            var value = RoundFloat(newValue, digits);
+            // a stored NaN or infinity (e.g. from a DTO) is not rounded: any number replaces it
+            if (!float.IsNaN(field) && !float.IsInfinity(field) && RoundFloat(field, digits) == value) return false;
+
+            return ApplyValue(propertyName, ref field, value, postProcessing);
+        }
+
+        /// <summary>
+        /// Property setter that shall be used to set nullable float properties: compared and stored rounded.
+        /// </summary>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="digits">the property's round order (decimal places), as its DataKind declares</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        /// <exception cref="ArgumentException">the new value is not a number (NaN or an infinity)</exception>
+        /// <exception cref="ArgumentOutOfRangeException">the digits are not within 0 to 15</exception>
+        protected virtual bool SetPropertyValue(ref float? field, float? newValue, int digits,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
+        {
+            if (newValue.HasValue && (float.IsNaN(newValue.Value) || float.IsInfinity(newValue.Value)))
+                throw new ArgumentException($"Property {propertyName} cannot be set to {newValue}: not a number.",
+                    nameof(newValue));
+
+            if (!field.HasValue && !newValue.HasValue) return false;
+
+            // compared as stored: rounded, so that a value rounding to the stored one is no change
+            var value = newValue.HasValue ? RoundFloat(newValue.Value, digits) : (float?)null;
+            // a stored NaN or infinity (e.g. from a DTO) is not rounded: any number (or null) replaces it
+            if (field.HasValue && value.HasValue && !float.IsNaN(field.Value) && !float.IsInfinity(field.Value)
+                && RoundFloat(field.Value, digits) == value.Value) return false;
+
+            return ApplyValue(propertyName, ref field, value, postProcessing);
+        }
+
+        // a float rounded as a double is (and back to a float, as stored)
+        private static float RoundFloat(float value, int digits) => (float)((double)value).AccountingRound(digits);
+
+        /// <summary>
         /// Property setter that shall be used to set DateTime properties.
         /// </summary>
         /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
@@ -1596,6 +1939,116 @@ namespace A5Soft.CARMA.Domain
             if ((ignoreTime ? field?.Date : field) == value) return false;
 
             return ApplyValue(propertyName, ref field, value, postProcessing);
+        }
+
+        /// <summary>
+        /// Property setter that shall be used to set DateTimeOffset properties: compared exactly, the offset included.
+        /// </summary>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>
+        /// <para>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a setter
+        /// does and the conventions of its use.</para>
+        /// <para>The same moment at another offset (10:00+02:00 over 08:00+00:00) is a change: the offset is stored,
+        /// and shown (<see cref="DateTimeOffset.EqualsExact"/>).</para>
+        /// </remarks>
+        protected bool SetPropertyValue(ref DateTimeOffset field, DateTimeOffset newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
+        {
+            if (field.EqualsExact(newValue)) return false;
+
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
+        }
+
+        /// <summary>
+        /// Property setter that shall be used to set nullable DateTimeOffset properties: compared exactly, the offset
+        /// included.
+        /// </summary>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>
+        /// <para>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a setter
+        /// does and the conventions of its use.</para>
+        /// <para>The same moment at another offset (10:00+02:00 over 08:00+00:00) is a change: the offset is stored,
+        /// and shown (<see cref="DateTimeOffset.EqualsExact"/>).</para>
+        /// </remarks>
+        protected bool SetPropertyValue(ref DateTimeOffset? field, DateTimeOffset? newValue,
+            Action postProcessing = null, [CallerMemberName] string propertyName = null)
+        {
+            if (field.HasValue == newValue.HasValue && (!field.HasValue || field.Value.EqualsExact(newValue.Value)))
+                return false;
+
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
+        }
+
+        /// <summary>
+        /// Property setter that shall be used to set TimeSpan properties.
+        /// </summary>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref TimeSpan field, TimeSpan newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
+        {
+            if (field == newValue) return false;
+
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
+        }
+
+        /// <summary>
+        /// Property setter that shall be used to set nullable TimeSpan properties.
+        /// </summary>
+        /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
+        /// <param name="newValue">the new value</param>
+        /// <param name="postProcessing">an action invoked after the value is set, in place of
+        /// <see cref="PropertyHasChanged"/>: it checks the rules and notifies (<see cref="PropertyHasChanged"/>,
+        /// <see cref="PropertiesHaveChanged"/>, <see cref="CheckPropertyRules"/>); null for
+        /// <see cref="PropertyHasChanged"/></param>
+        /// <param name="propertyName">the property's name: given by the compiler when called from the property's
+        /// setter; passed by name when called from a method (<c>propertyName: nameof(Status)</c>)</param>
+        /// <returns>true if the value has changed, otherwise false</returns>
+        /// <exception cref="ArgumentNullException">the property name is null or empty</exception>
+        /// <exception cref="InvalidOperationException">the type has no property of that name, e.g. the setter is called
+        /// from a method without passing the name</exception>
+        /// <remarks>See <see cref="SetPropertyValue(ref string, string, bool, bool, Action, string)"/> for what a
+        /// setter does and the conventions of its use.</remarks>
+        protected bool SetPropertyValue(ref TimeSpan? field, TimeSpan? newValue, Action postProcessing = null,
+            [CallerMemberName] string propertyName = null)
+        {
+            if (field == newValue) return false;
+
+            return ApplyValue(propertyName, ref field, newValue, postProcessing);
         }
 
         /// <summary>
@@ -1721,8 +2174,10 @@ namespace A5Soft.CARMA.Domain
 
         /// <summary>
         /// Property setter that shall be used to set object properties, e.g. for <see cref="Files.FileContent"/>; not
-        /// for a child (<see cref="SetChildPropertyValue{TValue}"/>) nor a lookup
-        /// (<see cref="SetLookupPropertyValue{TValue, TRefValue}"/>). Compared by instance.
+        /// for a child (<see cref="SetChildPropertyValue{TValue}"/>), a lookup
+        /// (<see cref="SetLookupPropertyValue{TValue, TRefValue}"/>) nor an identity
+        /// (<see cref="SetPropertyValue{TRef}(ref DomainEntityIdentity{TRef}, DomainEntityIdentity{TRef}, Action, string)"/>,
+        /// which compares by value). Compared by instance.
         /// A disposable old value is not disposed by default (see <paramref name="disposeOld"/>).
         /// </summary>
         /// <param name="field">the property's backing field (passed by ref; assigned on a change)</param>
@@ -1780,9 +2235,17 @@ namespace A5Soft.CARMA.Domain
 
             field = newValue;
 
-            MarkDirty(true);
-            if (null != postProcessing) postProcessing();
-            else PropertyHasChanged(propertyName);
+            BeginStateChange(true);
+            try
+            {
+                MarkDirty(true);
+                if (null != postProcessing) postProcessing();
+                else PropertyHasChanged(propertyName);
+            }
+            finally
+            {
+                EndStateChange();
+            }
 
             return true;
         }

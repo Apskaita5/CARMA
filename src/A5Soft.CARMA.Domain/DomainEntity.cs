@@ -10,7 +10,7 @@ namespace A5Soft.CARMA.Domain
     /// of the type exists in the domain) yet have no wire transfer and auditing functionality.
     /// </summary>
     /// <typeparam name="T">a type of the domain entity implementation</typeparam>
-    /// <remarks>Domain entities cannot contain new-hidden properties</remarks>
+    /// <remarks>Domain entities cannot contain new-hidden properties or methods</remarks>
     public abstract class DomainEntity<T> : DomainObject<T>, IDomainEntity<T>
         where T : DomainEntity<T>
     {

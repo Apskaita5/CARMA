@@ -23,6 +23,10 @@ namespace A5Soft.CARMA.Domain
     /// holds, or a deleted one, is refused, a new child preset with a deleted child's identity included (a key is
     /// never deleted and inserted in one save: a deleted child is added back instead). An identity preset (SetId)
     /// on a child after it was added is not checked.</para>
+    /// <para>A derived list that overrides <see cref="OnAddEventHooks"/>, <see cref="OnRemoveEventHooks"/>,
+    /// <see cref="OnChildChanged"/>, <see cref="SetParent"/> or <see cref="Child_PropertyChanged"/> calls the base
+    /// method: without it, a child is not hooked (or not unhooked), its changes do not reach the parent, or the list
+    /// loses its parent, all silently.</para>
     /// </remarks>
     public class DomainBindingList<TChild> : BindingList<TChild>, 
         INotifyChildChanged, ITrackState, IChildInternal, IBindableChildInt, IBindable, INotifyCollectionChanged
@@ -499,8 +503,10 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Set a child factory in order to enable dynamic adding of new items (<see cref="AddNewCore"/> implementation by injection).
         /// </summary>
+        /// <remarks>By default the factory of <typeparamref name="TChild"/>'s constructors
+        /// (<see cref="DefaultChildFactory{TChild}"/>), found once per child type and shared by every list of it.</remarks>
         public IChildFactory<TChild> ChildFactory { get; set; } =
-            DefaultChildFactory<TChild>.NewOrNull();
+            DefaultChildFactory<TChild>.Shared;
 
         protected override object AddNewCore()
         {
@@ -521,10 +527,14 @@ namespace A5Soft.CARMA.Domain
         }
 
         /// <summary>
-        /// Raised when an item has been removed from the list (or the list is cleared, for each item, before).
+        /// Raised when an item has been removed from the list (or the list is cleared, for each item).
         /// </summary>
-        /// <remarks>Not raised for an item replaced through the indexer: the replacement is one change, raised as
-        /// such (ListChanged, and CollectionChanged Replace).</remarks>
+        /// <remarks>
+        /// <para>Raised once the removal is complete: the item is out of the list, detached (no parent) and, if
+        /// stored, in <see cref="DeletedList"/>; before ListChanged and CollectionChanged.</para>
+        /// <para>Not raised for an item replaced through the indexer: the replacement is one change, raised as
+        /// such (ListChanged, and CollectionChanged Replace).</para>
+        /// </remarks>
         public event EventHandler<RemovingItemEventArgs> RemovingItem;
 
         /// <summary>
@@ -559,14 +569,20 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         /// <param name="index">The zero-based index of the item to remove.
         /// </param>
+        /// <remarks>The removal is complete (the child unhooked, detached and, if stored, in
+        /// <see cref="DeletedList"/>) before any event is raised: a handler (the parent's among them) sees the list
+        /// as it is after the removal.</remarks>
         protected override void RemoveItem(int index)
         {
             // cannot validate operation so hold a reference and proceed to base method that might throw
             TChild child = this[index];
 
-            base.RemoveItem(index);
+            // the base method unhooks the child and raises ItemDeleted: raised below, once the removal is complete
+            using (SuppressListChangedEvents)
+            {
+                base.RemoveItem(index);
+            }
 
-            OnRemovingItem(child);
             OnRemoveEventHooks(child);
 
             // the child shouldn't be completely removed,
@@ -574,8 +590,11 @@ namespace A5Soft.CARMA.Domain
             DeleteChild(child);
             if (child is IChildInternal childInternal) childInternal.SetParent(null, null);
 
+            OnRemovingItem(child);
+
             if (RaiseListChangedEvents)
             {
+                OnListChanged(new ListChangedEventArgs(ListChangedType.ItemDeleted, index));
                 OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, child, index));
             }
         }
@@ -641,13 +660,24 @@ namespace A5Soft.CARMA.Domain
         /// <summary>
         /// Clears the collection, moving all active items to the deleted list.
         /// </summary>
+        /// <remarks>The removal is complete (every child unhooked, detached and, if stored, in
+        /// <see cref="DeletedList"/>) before any event is raised: <see cref="RemovingItem"/> for each child, then one
+        /// reset.</remarks>
         protected override void ClearItems()
         {
             if (!this.AllowRemove) throw new InvalidOperationException("AllowRemove property is set to false, cannot clear items.");
 
-            foreach (var child in this)
+            var children = this.ToList();
+
+            // the base method unhooks the children (whose deletion would otherwise raise a reset each) and raises a
+            // reset: raised below, once the removal is complete
+            using (SuppressListChangedEvents)
             {
-                OnRemovingItem(child);
+                base.ClearItems();
+            }
+
+            foreach (var child in children)
+            {
                 OnRemoveEventHooks(child);
 
                 // the child shouldn't be completely removed,
@@ -657,10 +687,13 @@ namespace A5Soft.CARMA.Domain
                 if (child is IChildInternal childInternal) childInternal.SetParent(null, null);
             }
 
-            base.ClearItems();
+            foreach (var child in children) OnRemovingItem(child);
 
-            if (RaiseListChangedEvents) OnCollectionChanged(
-                new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+            if (RaiseListChangedEvents)
+            {
+                OnListChanged(new ListChangedEventArgs(ListChangedType.Reset, -1));
+                OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+            }
         }
 
         /// <summary>
@@ -716,17 +749,26 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         /// <param name="index">Index of new item.</param>
         /// <param name="item">Reference to new item.</param>
+        /// <remarks>The child is hooked, attached (its parent set) and given the list's binding options before any
+        /// event is raised.</remarks>
         protected override void InsertItem(int index, TChild item)
         {
             PrepareToAdd(item);
 
-            base.InsertItem(index, item);
+            // the base method hooks the child and raises ItemAdded: raised below, once the child is attached
+            using (SuppressListChangedEvents)
+            {
+                base.InsertItem(index, item);
+            }
 
             OnAddEventHooks(item);
             if (item is IChildInternal ci) ci.SetParent(this, null);
 
             if (RaiseListChangedEvents)
+            {
+                OnListChanged(new ListChangedEventArgs(ListChangedType.ItemAdded, index));
                 OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, item, index));
+            }
         }
 
         /// <summary>
@@ -738,7 +780,14 @@ namespace A5Soft.CARMA.Domain
         /// <param name="item">
         /// The new value for the item at the specified index.
         /// </param>
-        /// <remarks></remarks>
+        /// <remarks>
+        /// <para>The replacement is complete (the old child unhooked, detached and, if stored, in
+        /// <see cref="DeletedList"/>; the new one hooked and attached) before any event is raised.</para>
+        /// <para>Raised as ListChanged ItemChanged (for the bindings), CollectionChanged Replace (WPF), and ChildChanged
+        /// with the list as the child object and CollectionChanged Replace as its arguments: a parent learns of a
+        /// replacement by ChildChanged, as it ignores ItemChanged (an item's own changes reach it by ChildChanged
+        /// too).</para>
+        /// </remarks>
         protected override void SetItem(int index, TChild item)
         {
             if (ReferenceEquals(this[index], item)) return;
@@ -750,6 +799,14 @@ namespace A5Soft.CARMA.Domain
             PrepareToAdd(item);
 
             var child = this[index];
+
+            // the base method moves its hook to the new child (the old one's deletion would otherwise raise a reset)
+            // and raises ItemChanged: raised below, once the replacement is complete
+            using (SuppressListChangedEvents)
+            {
+                base.SetItem(index, item);
+            }
+
             if (null != child)
             {
                 OnRemoveEventHooks(child);
@@ -760,12 +817,13 @@ namespace A5Soft.CARMA.Domain
             OnAddEventHooks(item);
             if (item is IChildInternal ciNew) ciNew.SetParent(this, null);
 
-            base.SetItem(index, item);
-
             if (RaiseListChangedEvents)
             {
-                OnCollectionChanged(new NotifyCollectionChangedEventArgs(
-                    NotifyCollectionChangedAction.Replace, item, child, index));
+                var replaced = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, item, child,
+                    index);
+                OnListChanged(new ListChangedEventArgs(ListChangedType.ItemChanged, index));
+                OnCollectionChanged(replaced);
+                OnChildChanged(new ChildChangedEventArgs(this, null, replaced));
             }
         }
 
@@ -955,18 +1013,23 @@ namespace A5Soft.CARMA.Domain
         /// </summary>
         /// <param name="sender">Object that raised the event.</param>
         /// <param name="e">Property changed args.</param>
+        /// <remarks>A child's state announcements (WPF: IsDirty, IsValid, IsSavable, HasWarnings) are not echoed: they
+        /// are for its bindings, and the change that caused them is echoed already. The list's ItemChanged is still
+        /// raised for them, so that a grid column bound to an item's state refreshes.</remarks>
         [EditorBrowsable(EditorBrowsableState.Never)]
         protected virtual void Child_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
+            if (StateProperties.IsAnnouncement(sender, e)) return;
             RaiseChildChanged(sender, e, null);
         }
 
         /// <summary>
-        /// Handles any ChildChanged event from a child object and echoes it up as a ChildChanged event.
+        /// Handles any ChildChanged event from a child object and echoes it up as a ChildChanged event (its arguments
+        /// as they are: a list change or a collection change, e.g. a replacement, of a grandchild list).
         /// </summary>
         private void Child_Changed(object sender, ChildChangedEventArgs e)
         {
-            RaiseChildChanged(e.ChildObject, e.PropertyChangedArgs, e.ListChangedArgs);
+            OnChildChanged(e);
         }
 
         #endregion

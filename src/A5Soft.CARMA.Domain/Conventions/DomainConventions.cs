@@ -21,7 +21,7 @@ namespace A5Soft.CARMA.Domain.Conventions
     /// rules (resources, use cases, services etc.).
     /// </summary>
     /// <remarks>
-    /// <para>Checked per type (<see cref="ValidateType"/>, <see cref="ValidateEnum"/>):</para>
+    /// <para>Checked per type (<see cref="ValidateType(System.Type)"/>, <see cref="ValidateEnum"/>):</para>
     /// <list type="bullet">
     /// <item>an assembly declaring <see cref="DisplayAttribute"/>, <see cref="ClassDescriptionAttribute"/>,
     /// <see cref="UseCaseDescriptionAttribute"/> or <see cref="MethodDescriptionAttribute"/> on what it defines declares
@@ -249,7 +249,7 @@ namespace A5Soft.CARMA.Domain.Conventions
                     "is ignored by metadata ([IgnorePropertyMetadata]), so its metadata attributes have no effect"));
             }
 
-            ValidatePropertyShapes(type, checkedElsewhere, violations);
+            ValidateMemberShapes(type, checkedElsewhere, violations);
             ValidateEntityRules(type, propertyNames, violations);
 
             return violations;
@@ -390,6 +390,10 @@ namespace A5Soft.CARMA.Domain.Conventions
                     Add($"names EnabledProperty {enabled.Name}, which is not of type bool");
             }
 
+            foreach (var related in (rule.RelatedProperties ?? Array.Empty<string>())
+                .Where(p => !p.IsNullOrWhiteSpace()).Distinct(StringComparer.Ordinal))
+                Named("related property", related);
+
             if (Is(ruleType, typeof(IMaxLengthRule), typeof(IMinLengthRule), typeof(IExactLengthRule),
                 typeof(IEmailAddressRule), typeof(IUrlRule), typeof(IFileExtensionRule), typeof(IIbanRule),
                 typeof(IPhoneNumberRule), typeof(INationalIdRule), typeof(IVatIdRule)) && propertyType != typeof(string))
@@ -447,10 +451,12 @@ namespace A5Soft.CARMA.Domain.Conventions
         }
 
         /// <summary>
-        /// No write-only properties (a setter without a public getter: use a method), no hidden properties (a public
-        /// property declared again with <c>new</c>, by a class or an interface): both break metadata.
+        /// No write-only properties (a setter without a public getter: use a method), no hidden properties or methods (a
+        /// public property, or a public instance method of the same parameters, declared again with <c>new</c>, by a
+        /// class or an interface; the members of the framework's base classes and of object included): they break
+        /// metadata, and a lookup of the member by name.
         /// </summary>
-        private static void ValidatePropertyShapes(Type type, Func<Type, bool> checkedElsewhere,
+        private static void ValidateMemberShapes(Type type, Func<Type, bool> checkedElsewhere,
             List<ConventionViolation> violations)
         {
             const BindingFlags declaredPublic = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
@@ -477,7 +483,88 @@ namespace A5Soft.CARMA.Domain.Conventions
                         $"hides {hidden.DeclaringType?.Name}.{hidden.Name} with new{declaredBy}: rename it, or " +
                         "override a virtual property"));
                 }
+
+                // accessors are the properties' (above); operators are static, explicit implementations not public
+                foreach (var method in level.GetMethods(declaredPublic).Where(m => !m.IsSpecialName))
+                {
+                    var hidden = GetHiddenMethod(level, method);
+                    if (null != hidden) violations.Add(new ConventionViolation(type, method, method.Name,
+                        $"hides {hidden.DeclaringType?.Name}.{hidden.Name} with new{declaredBy}: rename it, or " +
+                        "override a virtual method"));
+                }
             }
+        }
+
+        // the base class or base interface method of the same name, generic arity and parameter types that a method does
+        // not override
+        private static MethodInfo GetHiddenMethod(Type type, MethodInfo method)
+        {
+            const BindingFlags publicInstance = BindingFlags.Public | BindingFlags.Instance;
+
+            IEnumerable<MethodInfo> candidates;
+            if (type.IsInterface)
+                candidates = type.GetInterfaces().SelectMany(i => i.GetMethods(publicInstance | BindingFlags.DeclaredOnly));
+            else
+            {
+                if (null == type.BaseType) return null;
+                if (method.GetBaseDefinition().DeclaringType != type) return null;   // an override
+                candidates = type.BaseType.GetMethods(publicInstance);
+            }
+
+            return candidates.FirstOrDefault(c => !c.IsSpecialName && HasSameSignature(c, method));
+        }
+
+        private static bool HasSameSignature(MethodInfo first, MethodInfo second)
+        {
+            if (first.Name != second.Name) return false;
+            if (first.IsGenericMethod != second.IsGenericMethod) return false;
+            if (first.IsGenericMethod
+                && first.GetGenericArguments().Length != second.GetGenericArguments().Length) return false;
+
+            var firstParameters = first.GetParameters();
+            var secondParameters = second.GetParameters();
+            if (firstParameters.Length != secondParameters.Length) return false;
+
+            for (var i = 0; i < firstParameters.Length; i++)
+            {
+                if (!IsSameParameterType(firstParameters[i].ParameterType, secondParameters[i].ParameterType)) return false;
+            }
+            return true;
+        }
+
+        // a method's own type parameters compared by position (each method has its own), any other type as is
+        private static bool IsSameParameterType(Type first, Type second)
+        {
+            if (first.IsGenericParameter || second.IsGenericParameter)
+            {
+                if (!first.IsGenericParameter || !second.IsGenericParameter) return false;
+                var firstOfMethod = null != first.DeclaringMethod;
+                if (firstOfMethod != (null != second.DeclaringMethod)) return false;
+                return firstOfMethod
+                    ? first.GenericParameterPosition == second.GenericParameterPosition
+                    : first == second;
+            }
+
+            if (first.HasElementType || second.HasElementType)
+            {
+                return first.HasElementType && second.HasElementType
+                    && first.IsArray == second.IsArray && first.IsByRef == second.IsByRef
+                    && first.IsPointer == second.IsPointer
+                    && (!first.IsArray || first.GetArrayRank() == second.GetArrayRank())
+                    && IsSameParameterType(first.GetElementType(), second.GetElementType());
+            }
+
+            if (first.IsGenericType && second.IsGenericType && (first.ContainsGenericParameters
+                || second.ContainsGenericParameters))
+            {
+                var firstArguments = first.GetGenericArguments();
+                var secondArguments = second.GetGenericArguments();
+                return first.GetGenericTypeDefinition() == second.GetGenericTypeDefinition()
+                    && firstArguments.Length == secondArguments.Length
+                    && firstArguments.Zip(secondArguments, IsSameParameterType).All(same => same);
+            }
+
+            return first == second;
         }
 
         // the base class or base interface property of the same name that a property does not override
@@ -635,7 +722,7 @@ namespace A5Soft.CARMA.Domain.Conventions
                 || (typeof(IDomainObject).IsAssignableFrom(type) && !type.IsLookup());
 
         /// <summary>
-        /// Gets whether a class or interface is subject to <see cref="ValidateType"/>: a domain object, a query result,
+        /// Gets whether a class or interface is subject to <see cref="ValidateType(Type)"/>: a domain object, a query result,
         /// or a type carrying a metadata attribute on itself, its own properties or its own methods.
         /// </summary>
         /// <param name="type">a class or interface</param>

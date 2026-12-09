@@ -18,7 +18,7 @@ namespace A5Soft.CARMA.Domain.Metadata
     /// (does not require specific actions except for invoking constructor).
     /// <para>Conventions: a type shown to a user carries <see cref="DataAnnotations.ClassDescriptionAttribute"/> with a
     /// resource key (its assembly declares <see cref="DataAnnotations.DisplayResourcesAttribute"/>); building the
-    /// metadata checks the declarations of the type and its properties (<see cref="Conventions.DomainConventions.ValidateType"/>)
+    /// metadata checks the declarations of the type and its properties (<see cref="Conventions.DomainConventions.ValidateType(System.Type)"/>)
     /// and throws if they breach the conventions.</para></remarks>
     public interface IEntityMetadata
     {

@@ -30,7 +30,7 @@ namespace A5Soft.CARMA.Domain.Metadata
         bool IsFlags { get; }
 
         /// <summary>Gets all the defined values in display order (<see cref="IEnumValueMetadata.Order"/>,
-        /// then value); aliases (members of the same value) included.</summary>
+        /// then value, as the enum's underlying type orders it); aliases (members of the same value) included.</summary>
         IReadOnlyList<IEnumValueMetadata> Values { get; }
 
         /// <summary>

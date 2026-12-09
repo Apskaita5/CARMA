@@ -102,10 +102,25 @@ namespace A5Soft.CARMA.Domain
         public IDisposable SuspendBindings()
             => new SuspendBindingsInt(this);
 
+        /// <summary>
+        /// Gets whether binding events are suspended (<see cref="SuspendBindings"/>): no PropertyChanged nor
+        /// PropertyChanging is raised.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Advanced)]
+        protected bool BindingsSuspended
+            => _suspendBinding > 0;
+
         #region INotifyPropertyChanged
 
         /// <inheritdoc cref="INotifyPropertyChanged.PropertyChanged" />
         public event PropertyChangedEventHandler PropertyChanged;
+
+        /// <summary>
+        /// Gets whether any handler listens to <see cref="PropertyChanged"/>.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Advanced)]
+        protected bool HasPropertyChangedHandlers
+            => null != PropertyChanged;
 
         /// <summary>
         /// Call this method to raise the PropertyChanged event for a specific property.

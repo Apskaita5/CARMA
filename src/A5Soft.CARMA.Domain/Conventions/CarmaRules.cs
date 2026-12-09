@@ -162,6 +162,10 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// <para><b>Runs:</b> unit tests and startup; an error.</para>
         /// <para><b>Fix:</b> override <c>ToString()</c>, e.g. in the app's base class.</para>
         /// <para><b>Excuse:</b> on the type, e.g. one never shown to a user.</para>
+        /// <para>Documented only: the description holds no personal or secret data (a document number or a name a
+        /// user sees anyway, not a personal code, an amount owed or a password): the framework's exception messages
+        /// include it (e.g. a list's <c>Child {child} belongs to another parent</c>), and they reach logs and
+        /// clients.</para>
         /// </summary>
         public const string EntityToString = "Carma.EntityToString";
 
@@ -241,8 +245,10 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// items, [VisibleWhen] and [LookupDisplay] naming fit properties, allowed values rules only on lookups and enums,
         /// common rules only on properties of the types they handle and naming fit properties (reference, enabled,
         /// person and country properties), key references only on key types, entity rules naming fit properties (enabled,
-        /// related), no write-only properties, no hidden properties (declared again with new, by a class or an
-        /// interface), no metadata attributes where metadata is ignored, no DataAnnotations' DisplayAttribute, no
+        /// related) and property rules naming fit related properties, no write-only properties, no hidden properties or
+        /// methods (a public property, or a public instance method of the same parameters, declared again with new, by
+        /// a class or an interface; those of the framework's base classes and of object included),
+        /// no metadata attributes where metadata is ignored, no DataAnnotations' DisplayAttribute, no
         /// description inherited ambiguously.</para>
         /// <para><b>Runs:</b> unit tests; an error. The same checks run when a type's metadata is built, and throw.</para>
         /// <para><b>Fix:</b> as the message tells.</para>
@@ -255,10 +261,13 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// non-nullable bool, enum, Guid (not a key reference), TimeSpan, DateTimeOffset or char, where every value is
         /// meaningful so it can never fail; a rule attribute that may be declared once only (AllowMultiple = false) more
         /// than once on a property, by being declared again on an interface or a base class,
-        /// where every one runs; [MethodDescription] on a non-public or static method, which metadata never reads.</para>
+        /// where every one runs; [MethodDescription] on a non-public or static method, which metadata never reads; an
+        /// entity rule that declares no RelatedProperties, which runs again on every property change (every keystroke
+        /// of a bound GUI).</para>
         /// <para><b>Runs:</b> unit tests; a warning.</para>
         /// <para><b>Fix:</b> make the property nullable or use a range or sanity rule; keep one declaration of the
-        /// rule; describe a public instance method, or remove the attribute.</para>
+        /// rule; describe a public instance method, or remove the attribute; list the properties an entity rule
+        /// reads in its RelatedProperties.</para>
         /// <para><b>Excuse:</b> on the property, the method or the type.</para>
         /// </summary>
         public const string DomainMetadataHints = "Carma.DomainMetadataHints";
@@ -266,7 +275,8 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// <summary>
         /// <para><b>Checks:</b> every rule interface named by the rule attributes (property and entity rules) of the
         /// checked domain types has an implementation among the checked types or the framework's.</para>
-        /// <para><b>Runs:</b> unit tests; an error: without one, an entity fails when it is first created.</para>
+        /// <para><b>Runs:</b> unit tests; an error: without one, an entity fails when it is first created. Every use is
+        /// reported (each type and property naming the rule), so a suppression excuses its own use only.</para>
         /// <para><b>Fix:</b> derive the app's implementation (e.g. from the matching CommonRules base); check the
         /// assembly that holds it together with the domain assembly.</para>
         /// <para><b>Excuse:</b> on the property or the type, e.g. where the implementation lives in an assembly that is
@@ -400,10 +410,21 @@ namespace A5Soft.CARMA.Domain.Conventions
         /// the type (a few levels deep); a value setter is passed the property's own name (when passed as a literal),
         /// and the field its getter returns (when the getter returns a single field); a child property (its field marked
         /// [ChildField]) is set by <c>SetChildPropertyValue</c>, and a generic setter (<c>SetObjectPropertyValue</c>,
-        /// <c>ApplyValue</c>) is never given a child or a lookup type.</para>
-        /// <para><b>Runs:</b> unit tests; an error. A heuristic: it reads what the setter calls, not what it
-        /// means.</para>
-        /// <para><b>Fix:</b> set the value through its value setter, the property's own field and name.</para>
+        /// <c>ApplyValue</c>) is never given a child or a lookup type, nor an identity
+        /// (<c>DomainEntityIdentity&lt;T&gt;</c>) to <c>SetObjectPropertyValue</c>, which compares by instance; the
+        /// round order passed to a decimal, double or float setter as a constant (<c>digits</c>) is the one the
+        /// property's [DataKind] declares. Also, a warning: in every method of a domain object, the result of
+        /// <c>SuspendValidation()</c> or <c>SuspendBindings()</c> is disposed in a finally block (a using statement),
+        /// not dropped, stored or passed on (returning it is fine): a suspension never disposed leaves the object
+        /// without validation or notifications for good.</para>
+        /// <para><b>Runs:</b> unit tests; an error (the suspensions a warning). A heuristic: it reads what the setter
+        /// calls, not what it means.</para>
+        /// <para>Documented only: a post processing action calls <c>PropertyHasChanged</c> or
+        /// <c>PropertiesHaveChanged</c> (the setter calls neither when given one); a setter written by hand goes
+        /// through <c>ApplyValue</c>, or calls <c>CanWriteProperty</c> before changing the field (see the remarks of
+        /// the string value setter).</para>
+        /// <para><b>Fix:</b> set the value through its value setter, the property's own field and name, with the
+        /// property's round order; dispose a suspension with a using statement.</para>
         /// <para><b>Excuse:</b> on the property or the type, e.g. a property of transient UI state that is not
         /// stored.</para>
         /// </summary>

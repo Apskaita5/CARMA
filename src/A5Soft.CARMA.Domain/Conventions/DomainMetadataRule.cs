@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace A5Soft.CARMA.Domain.Conventions
 {
     /// <summary>
-    /// The metadata declarations of every type and enum (<see cref="DomainConventions.ValidateType"/>,
+    /// The metadata declarations of every type and enum (<see cref="DomainConventions.ValidateType(System.Type)"/>,
     /// <see cref="DomainConventions.ValidateEnum"/>). Unit tests only: at run time the same checks run for each type
     /// when its metadata is built.
     /// </summary>

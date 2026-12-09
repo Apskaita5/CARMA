@@ -12,7 +12,7 @@ namespace A5Soft.CARMA.Domain.Metadata.DataAnnotations
     /// A metadata description for an entity type using the metadata attributes (<see cref="ClassDescriptionAttribute"/>,
     /// <see cref="DisplayAttribute"/> etc.).
     /// </summary>
-    /// <remarks>Building it checks the declarations of the type first (<see cref="DomainConventions.ValidateType"/>)
+    /// <remarks>Building it checks the declarations of the type first (<see cref="DomainConventions.ValidateType(System.Type)"/>)
     /// and throws <see cref="InvalidOperationException"/> listing every violation.</remarks>
     internal class EntityMetadata : IEntityMetadata
     {
